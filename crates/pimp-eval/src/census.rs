@@ -2,6 +2,7 @@
 //!
 //! Zero floating-point arithmetic. Parallelized via Rayon on native targets (`wasm32`-clean).
 
+use crate::dag::{DagEngine, DagStatus};
 use crate::eval::{
     eval_as_nat, eval_expr, expr_within_budget, normalize, subst_env, EvalBudget, EvalResult,
     EvalStatus,
@@ -16,6 +17,7 @@ use pimp_codec::{
 };
 use std::collections::HashMap;
 
+#[cfg(not(target_arch = "wasm32"))]
 const CHUNK_SIZE: u64 = 4_096;
 const TOP_K: usize = 10;
 
@@ -88,6 +90,7 @@ impl ChunkAcc {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn merge(mut self, other: Self) -> Self {
         if other.classes.len() > self.classes.len() {
             return other.merge(self);
@@ -152,41 +155,16 @@ fn run_chunks<F: Fn(u64, u64) -> ChunkAcc>(count: u64, eval_chunk: F) -> ChunkAc
     if count == 0 { ChunkAcc::default() } else { eval_chunk(0, count) }
 }
 
-#[inline]
-fn is_mod3_eq2(n: &BigUint) -> bool {
-    n.iter_u32_digits().fold(0u64, |acc, d| (acc + u64::from(d)) % 3) == 2
-}
-
-#[inline]
-fn decode_eid_auto(eid: &BigUint, ctx: u64) -> Result<Expr, CodecError> {
-    eid.to_u64().map_or_else(|| decode_eid(eid, ctx), |n| decode_eid_u64_fast(n, ctx))
-}
-
-#[inline]
-fn encode_nf_eid(term: &Term, ctx: u64) -> Option<BigUint> {
-    term.to_expr(ctx).and_then(|e| encode_eid(&e, ctx).ok())
-}
-
-#[inline]
-fn fast_nat_budget_ok(b: EvalBudget) -> bool {
-    b.max_nodes >= 1 && b.max_depth >= 1 && b.max_steps >= 1
-}
-
-fn format_nf_eid(nf_eid: &BigUint, ctx: u64) -> String {
-    decode_eid_auto(nf_eid, ctx).map_or_else(|_| nf_eid.to_string(), |e| format_expr(&e, ctx))
-}
+#[inline] fn is_mod3_eq2(n: &BigUint) -> bool { n.iter_u32_digits().fold(0u64, |acc, d| (acc + u64::from(d)) % 3) == 2 }
+#[inline] fn decode_eid_auto(eid: &BigUint, ctx: u64) -> Result<Expr, CodecError> { eid.to_u64().map_or_else(|| decode_eid(eid, ctx), |n| decode_eid_u64_fast(n, ctx)) }
+#[inline] fn encode_nf_eid(term: &Term, ctx: u64) -> Option<BigUint> { term.to_expr(ctx).and_then(|e| encode_eid(&e, ctx).ok()) }
+#[inline] fn fast_nat_budget_ok(b: EvalBudget) -> bool { b.max_nodes >= 1 && b.max_depth >= 1 && b.max_steps >= 1 }
+fn format_nf_eid(nf_eid: &BigUint, ctx: u64) -> String { decode_eid_auto(nf_eid, ctx).map_or_else(|_| nf_eid.to_string(), |e| format_expr(&e, ctx)) }
 
 fn record_eval<F: FnOnce(&Term) -> Option<BigUint>>(
-    acc: &mut ChunkAcc,
-    res: &EvalResult,
-    budget: EvalBudget,
-    src_id: BigUint,
-    encode_nf: F,
+    acc: &mut ChunkAcc, res: &EvalResult, budget: EvalBudget, src_id: BigUint, encode_nf: F,
 ) {
-    if res.status != EvalStatus::NormalForm {
-        acc.record_limit(res.status);
-        return;
-    }
+    if res.status != EvalStatus::NormalForm { acc.record_limit(res.status); return; }
     acc.normal_forms += 1;
     acc.max_steps_seen = acc.max_steps_seen.max(res.steps);
     if matches!(res.term, Term::Nat(_)) {
@@ -195,45 +173,43 @@ fn record_eval<F: FnOnce(&Term) -> Option<BigUint>>(
     } else if eval_as_nat(&res.term, budget).is_some() {
         acc.church_nat_readable += 1;
     }
-    if let Some(nf_id) = encode_nf(&res.term) {
-        acc.add_class(nf_id, 1, src_id);
+    if let Some(nf_id) = encode_nf(&res.term) { acc.add_class(nf_id, 1, src_id); }
+}
+
+#[inline]
+fn next_eid_expr(
+    start: &BigUint, base_u64: Option<u64>, offset: u64, context: u64, fast_nat_ok: bool,
+    acc: &mut ChunkAcc,
+) -> Option<(Expr, BigUint)> {
+    if let Some(eid_u64) = base_u64.map(|b| b + offset) {
+        if fast_nat_ok && eid_u64 % 3 == 2 {
+            acc.record_fast_nat(BigUint::from(eid_u64));
+            return None;
+        }
+        return decode_eid_u64_fast(eid_u64, context).ok().map(|e| (e, BigUint::from(eid_u64)));
     }
+    let eid = start + BigUint::from(offset);
+    if fast_nat_ok && is_mod3_eq2(&eid) {
+        acc.record_fast_nat(eid);
+        return None;
+    }
+    decode_eid_auto(&eid, context).ok().map(|e| (e, eid))
 }
 
 /// Run an exact census over `EID`s `[start, start + count)` with a custom expression evaluator.
 #[must_use]
 pub fn census_eids_with<F>(
-    start: &BigUint,
-    count: u64,
-    context: u64,
-    budget: EvalBudget,
-    eval_fn: F,
+    start: &BigUint, count: u64, context: u64, budget: EvalBudget, eval_fn: F,
 ) -> CensusReport
 where
     F: Fn(&Expr, u64, EvalBudget) -> EvalResult + Sync,
 {
     let fast_nat_ok = context == 0 && fast_nat_budget_ok(budget);
     let base_u64 = start.to_u64().filter(|&s| s.checked_add(count.saturating_sub(1)).is_some());
-
     let acc = run_chunks(count, |lo, hi| {
         let mut acc = ChunkAcc::default();
         for offset in lo..hi {
-            let (expr, eid_big) = if let Some(eid_u64) = base_u64.map(|b| b + offset) {
-                if fast_nat_ok && eid_u64 % 3 == 2 {
-                    acc.record_fast_nat(BigUint::from(eid_u64));
-                    continue;
-                }
-                let Ok(expr) = decode_eid_u64_fast(eid_u64, context) else { continue };
-                (expr, BigUint::from(eid_u64))
-            } else {
-                let eid = start + BigUint::from(offset);
-                if fast_nat_ok && is_mod3_eq2(&eid) {
-                    acc.record_fast_nat(eid);
-                    continue;
-                }
-                let Ok(expr) = decode_eid_auto(&eid, context) else { continue };
-                (expr, eid)
-            };
+            let Some((expr, eid_big)) = next_eid_expr(start, base_u64, offset, context, fast_nat_ok, &mut acc) else { continue };
             let res = eval_fn(&expr, context, budget);
             record_eval(&mut acc, &res, budget, eid_big, |t| encode_nf_eid(t, context));
         }
@@ -242,10 +218,52 @@ where
     acc.finalize(start.clone(), count, |nf| format_nf_eid(nf, context))
 }
 
+#[inline]
+fn dag_max_work(budget: EvalBudget) -> usize { budget.max_steps.saturating_mul(64).max(4_096) }
+
+fn record_dag_eval<F: FnOnce(Expr) -> Option<BigUint>>(
+    acc: &mut ChunkAcc, dag: &mut DagEngine, expr: &Expr, ctx: u64, src_id: BigUint, encode_nf: F,
+) {
+    dag.reset();
+    let res = dag.normalize_expr(expr, ctx);
+    match res.status {
+        DagStatus::Normal => {
+            acc.normal_forms += 1;
+            acc.max_steps_seen = acc.max_steps_seen.max(usize::try_from(res.steps).unwrap_or(usize::MAX));
+            if res.sym_nat.is_some() {
+                acc.direct_nat_nf += 1;
+                acc.church_nat_readable += 1;
+            } else {
+                let readable = match &res.expr {
+                    Some(nf) => nf.nodes.first().is_some_and(|n| n.k > 0) && dag.eval_as_sym_nat(nf, ctx).is_some(),
+                    None => dag.eval_as_sym_nat(expr, ctx).is_some(),
+                };
+                if readable { acc.church_nat_readable += 1; }
+            }
+            if let Some(nf_id) = res.expr.and_then(encode_nf) { acc.add_class(nf_id, 1, src_id); }
+        }
+        DagStatus::Cycle => acc.cycles += 1,
+        DagStatus::WorkLimit => acc.step_limits += 1,
+        DagStatus::ExpandLimit => acc.expand_limits += 1,
+    }
+}
+
 /// Run an exact census over `EID`s `[start, start + count)`.
 #[must_use]
 pub fn census_eids(start: &BigUint, count: u64, context: u64, budget: EvalBudget) -> CensusReport {
-    census_eids_with(start, count, context, budget, eval_expr)
+    let fast_nat_ok = context == 0 && fast_nat_budget_ok(budget);
+    let base_u64 = start.to_u64().filter(|&s| s.checked_add(count.saturating_sub(1)).is_some());
+    let max_work = dag_max_work(budget);
+    let acc = run_chunks(count, |lo, hi| {
+        let mut acc = ChunkAcc::default();
+        let mut dag = DagEngine::new(max_work, budget.max_nat_expand);
+        for offset in lo..hi {
+            let Some((expr, eid_big)) = next_eid_expr(start, base_u64, offset, context, fast_nat_ok, &mut acc) else { continue };
+            record_dag_eval(&mut acc, &mut dag, &expr, context, eid_big, |e| encode_eid(&e, context).ok());
+        }
+        acc
+    });
+    acc.finalize(start.clone(), count, |nf| format_nf_eid(nf, context))
 }
 
 fn mark_live_assigns(e: &Expr, base: u64, live: &mut [bool]) {
@@ -344,8 +362,10 @@ pub fn census_fids(start: &BigUint, count: u64, context: u64, budget: EvalBudget
 #[must_use]
 pub fn census_peids(start: &BigUint, count: u64, budget: EvalBudget) -> CensusReport {
     let fast_nat_ok = fast_nat_budget_ok(budget);
+    let max_work = dag_max_work(budget);
     let acc = run_chunks(count, |lo, hi| {
         let mut acc = ChunkAcc::default();
+        let mut dag = DagEngine::new(max_work, budget.max_nat_expand);
         for offset in lo..hi {
             let peid = start + BigUint::from(offset);
             // Law: even PEID has pids = [] and underlying EID = peid / 2 at context = 0.
@@ -356,15 +376,14 @@ pub fn census_peids(start: &BigUint, count: u64, budget: EvalBudget) -> CensusRe
                     continue;
                 }
                 let Ok(expr) = decode_eid_auto(&eid, 0) else { continue };
-                let res = eval_expr(&expr, 0, budget);
-                record_eval(&mut acc, &res, budget, peid, |t| encode_nf_eid(t, 0).map(|n| n << 1));
+                record_dag_eval(&mut acc, &mut dag, &expr, 0, peid, |e| {
+                    encode_eid(&e, 0).ok().map(|n| n << 1)
+                });
             } else {
-                let Ok(be) = decode_peid(&peid) else { continue };
-                let ctx = be.pids.len() as u64;
-                let res = eval_expr(&be.expr, ctx, budget);
-                record_eval(&mut acc, &res, budget, peid, |t| {
-                    t.to_expr(ctx)
-                        .and_then(|expr| encode_peid(&BridgedExpr { pids: be.pids, expr }).ok())
+                let Ok(BridgedExpr { pids, expr }) = decode_peid(&peid) else { continue };
+                let ctx = pids.len() as u64;
+                record_dag_eval(&mut acc, &mut dag, &expr, ctx, peid, |nf| {
+                    encode_peid(&BridgedExpr { pids, expr: nf }).ok()
                 });
             }
         }
@@ -388,7 +407,8 @@ mod tests {
     fn census_eids_fast_lane_equiv_classes_and_parallel_chunks() {
         let b = EvalBudget::default();
         let rep = census_eids(&BigUint::from(0u32), 5_000, 0, b);
-        assert_eq!((rep.count, rep.cycles), (5_000, 0));
+        assert_eq!(rep.count, 5_000);
+        assert!(rep.cycles > 0, "DagEngine census must catch real cycles");
         assert!(!rep.top_classes.is_empty() && rep.top_classes.len() <= TOP_K);
         for w in rep.top_classes.windows(2) {
             assert!(w[0].count > w[1].count || (w[0].count == w[1].count && w[0].nf_eid < w[1].nf_eid));
