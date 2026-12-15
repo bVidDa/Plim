@@ -67,15 +67,28 @@ fn restore_abstracted_nats(expr: Expr, context: u64, nat_table: &[BigUint]) -> E
     }
 }
 
-/// Partially evaluate `expr` at binder depth `context` using `Limb`'s strong normal-order
-/// closure machine directly on `&[limb_codec::Node]`.
+/// Returns `true` if `expr` contains a pure-lambda beta redex (`(λ...) arg`),
+/// i.e. any `App` whose left child has `k > 0`.
+///
+/// Runs in `O(N)` with zero allocations so callers can skip `Limb` when already normal.
+#[inline]
+#[must_use]
+pub fn has_beta_redex(expr: &Expr) -> bool {
+    expr.nodes
+        .windows(2)
+        .any(|w| matches!(w[0].kind, NodeKind::App { .. }) && w[1].k > 0)
+}
+
+/// Partially evaluate `expr` at binder depth `context` using a reusable `Limb` [`Engine`]
+/// directly on `&[limb_codec::Node]`.
 ///
 /// All `Nat(c)` leaves are abstracted as opaque free variables above `0..context`, so `Limb`
 /// erases closures, currying, and dead code around opaque `PID`s and giant `Nat` literals
 /// without unfolding any `Nat`. If `Limb` stops before reaching `Status::Normal` (e.g.
 /// step/node budget exhaustion or cycle), the original `expr` is returned alongside the
 /// reported [`PartialEvalStats`].
-pub fn partial_eval_with_limb(
+pub fn partial_eval_with_engine(
+    engine: &mut Engine,
     expr: &Expr,
     context: u64,
     max_steps: u64,
@@ -84,8 +97,24 @@ pub fn partial_eval_with_limb(
     let (limb_nodes, nat_table, limb_context) = abstract_nats_to_limb(expr, context)?;
     let input_nodes = limb_nodes.len();
     let abstracted_nats = nat_table.len();
+    if !has_beta_redex(expr) {
+        let limb_status = if (input_nodes as u64) > max_nodes {
+            Status::Nodes
+        } else {
+            Status::Normal
+        };
+        return Ok((
+            expr.clone(),
+            PartialEvalStats {
+                limb_status,
+                limb_steps: 0,
+                abstracted_nats,
+                input_nodes,
+                output_nodes: input_nodes,
+            },
+        ));
+    }
 
-    let mut engine = Engine::default();
     let mut out = Vec::new();
     let limits = Limits {
         context: limb_context,
@@ -114,6 +143,17 @@ pub fn partial_eval_with_limb(
             output_nodes,
         },
     ))
+}
+
+/// Partially evaluate `expr` at binder depth `context` using a fresh `Limb` [`Engine`].
+pub fn partial_eval_with_limb(
+    expr: &Expr,
+    context: u64,
+    max_steps: u64,
+    max_nodes: u64,
+) -> Result<(Expr, PartialEvalStats), InteropError> {
+    let mut engine = Engine::default();
+    partial_eval_with_engine(&mut engine, expr, context, max_steps, max_nodes)
 }
 
 /// Iteratively unfold a topologically ordered `DagTerm` slice (0-based De Bruijn indices,
@@ -176,20 +216,26 @@ fn dag_terms_to_expr(terms: &[DagTerm], context: u64, max_nodes: u64) -> Option<
     Some(Expr { nodes })
 }
 
-/// Partially evaluate `expr` at binder depth `context` using `Limb`'s hash-consed DAG
-/// normalizer (`normalize_dag_tree`) to avoid intermediate tree blowup.
+/// Partially evaluate `expr` at binder depth `context` using a reusable `Limb` [`Engine`]'s
+/// hash-consed DAG normalizer (`normalize_dag_tree`) to avoid intermediate tree blowup.
 ///
 /// Returns `Ok(Some((normal_expr, work, steps)))` on success, or `Ok(None)` if `Limb`'s DAG
 /// budget is exhausted, reentry is detected, or the unfolded normal form exceeds the
 /// materialization node cap.
-pub fn partial_eval_dag_with_limb(
+pub fn partial_eval_dag_with_engine(
+    engine: &mut Engine,
     expr: &Expr,
     context: u64,
     max_work: usize,
 ) -> Result<Option<(Expr, usize, u64)>, InteropError> {
     let (limb_nodes, nat_table, limb_context) = abstract_nats_to_limb(expr, context)?;
+    if !has_beta_redex(expr) {
+        if (limb_nodes.len() as u64) > MAX_DAG_UNFOLD_NODES {
+            return Ok(None);
+        }
+        return Ok(Some((expr.clone(), 0, 0)));
+    }
 
-    let mut engine = Engine::default();
     let Some(form) = engine.normalize_dag_tree(&limb_nodes, limb_context, max_work) else {
         return Ok(None);
     };
@@ -203,9 +249,21 @@ pub fn partial_eval_dag_with_limb(
     Ok(Some((result_expr, form.work, form.steps)))
 }
 
-/// Evaluate a closed Pimp `expr` (`context = 0`) using `Limb`'s symbolic tower analyzer
-/// (`symbolic_tree`) after translating `Nat(c)` leaves via `NatToLimb::BalancedBinary`.
-pub fn eval_closed_symbolic_with_limb(
+/// Partially evaluate `expr` at binder depth `context` using a fresh `Limb` [`Engine`] DAG normalizer.
+pub fn partial_eval_dag_with_limb(
+    expr: &Expr,
+    context: u64,
+    max_work: usize,
+) -> Result<Option<(Expr, usize, u64)>, InteropError> {
+    let mut engine = Engine::default();
+    partial_eval_dag_with_engine(&mut engine, expr, context, max_work)
+}
+
+/// Evaluate a closed Pimp `expr` (`context = 0`) using a reusable `Limb` [`Engine`]'s
+/// symbolic tower analyzer (`symbolic_tree`) after translating `Nat(c)` leaves via
+/// `NatToLimb::BalancedBinary`.
+pub fn eval_closed_symbolic_with_engine(
+    engine: &mut Engine,
     expr: &Expr,
     max_work: usize,
     max_bits: u64,
@@ -213,7 +271,6 @@ pub fn eval_closed_symbolic_with_limb(
     let mut strategy = NatToLimb::BalancedBinary;
     let limb_nodes = pimp_to_limb_nodes(expr, 0, &mut strategy)?;
 
-    let mut engine = Engine::default();
     let budget = Budget {
         work: max_work,
         bits: max_bits,
@@ -230,6 +287,16 @@ pub fn eval_closed_symbolic_with_limb(
         mod_1000: count.modulo(1000).map_or(0, u64::from),
         work,
     }))
+}
+
+/// Evaluate a closed Pimp `expr` (`context = 0`) using a fresh `Limb` [`Engine`] symbolic analyzer.
+pub fn eval_closed_symbolic_with_limb(
+    expr: &Expr,
+    max_work: usize,
+    max_bits: u64,
+) -> Result<Option<SymbolicTowerResult>, InteropError> {
+    let mut engine = Engine::default();
+    eval_closed_symbolic_with_engine(&mut engine, expr, max_work, max_bits)
 }
 
 /// Decode a closed `Limb` `LID` into a Pimp [`Expr`] and analyze it through
@@ -354,5 +421,28 @@ mod tests {
         assert_eq!(res.value_exact, Some(expected.clone()));
         assert_eq!(res.mod_7, (&expected % 7u32).try_into().unwrap());
         assert_eq!(res.mod_1000, 42);
+    }
+
+    #[test]
+    fn has_beta_redex_and_reusable_engine_variants() {
+        let p0 = Term::Var(0);
+        let normal = app(app(p0, Term::Nat(BigUint::from(7u32))), Term::Nat(BigUint::from(9u32)))
+            .to_expr(1)
+            .unwrap();
+        assert!(!has_beta_redex(&normal));
+
+        let redex = app(lam(Term::Var(0)), Term::Var(0)).to_expr(1).unwrap();
+        assert!(has_beta_redex(&redex));
+
+        let mut engine = Engine::default();
+        let (out_n, st_n) = partial_eval_with_engine(&mut engine, &normal, 1, 64, 64).unwrap();
+        assert_eq!((out_n, st_n.limb_status, st_n.limb_steps), (normal.clone(), Status::Normal, 0));
+        let (out_r, st_r) = partial_eval_with_engine(&mut engine, &redex, 1, 64, 64).unwrap();
+        assert_eq!((st_r.limb_status, st_r.limb_steps), (Status::Normal, 1));
+        assert_eq!(out_r, Term::Var(0).to_expr(1).unwrap());
+        assert_eq!(
+            partial_eval_dag_with_engine(&mut engine, &normal, 1, 64).unwrap(),
+            Some((normal, 0, 0))
+        );
     }
 }

@@ -5,7 +5,7 @@
 
 use crate::sym_nat::{SymNat, MAX_EAGER_BITS};
 use pimp_codec::{Expr, Node, NodeKind};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Compact node handle into [`DagEngine`].
 pub type DagId = u32;
@@ -60,6 +60,8 @@ impl DagEngine {
     #[must_use]
     pub fn new(max_work: usize, max_nat_expand: u64) -> Self { Self { max_work, max_nat_expand, ..Self::default() } }
 
+    pub fn set_limits(&mut self, max_work: usize, max_nat_expand: u64) { self.max_work = max_work; self.max_nat_expand = max_nat_expand; }
+
     pub fn reset(&mut self) {
         self.nodes.clear(); self.meta.clear(); self.ids.clear();
         self.sub_cache.clear(); self.lift_cache.clear(); self.head_cache.clear(); self.normal_cache.clear();
@@ -79,30 +81,35 @@ impl DagEngine {
         let info = match &node {
             DagNode::Var(v) => DagInfo { free: v.checked_add(1)?, normal: true, nodes: 1 },
             DagNode::Nat(_) | DagNode::AddK(_) | DagNode::Acc(_) => DagInfo { free: 0, normal: true, nodes: 1 },
-            DagNode::Lam(b) => {
-                let x = self.meta[*b as usize];
-                DagInfo { free: x.free.saturating_sub(1), normal: x.normal, nodes: x.nodes.saturating_add(1) }
-            }
-            DagNode::Repeat(k, g) => {
-                let x = self.meta[*g as usize];
-                DagInfo { free: x.free, normal: !k.is_zero() && x.normal && !self.is_collapsible_repeat_fn(*g), nodes: x.nodes.saturating_add(1) }
-            }
-            DagNode::App(l, r) => {
-                let (x, y) = (self.meta[*l as usize], self.meta[*r as usize]);
-                DagInfo { free: x.free.max(y.free), normal: x.normal && y.normal && self.is_app_normal(*l, *r), nodes: x.nodes.saturating_add(y.nodes).saturating_add(1) }
-            }
+            DagNode::Lam(b) => { let x = self.meta[*b as usize]; DagInfo { free: x.free.saturating_sub(1), normal: x.normal, nodes: x.nodes.saturating_add(1) } }
+            DagNode::Repeat(k, g) => { let x = self.meta[*g as usize]; DagInfo { free: x.free, normal: !k.is_zero() && x.normal && !self.is_collapsible_repeat_fn(*g), nodes: x.nodes.saturating_add(1) } }
+            DagNode::App(l, r) => { let (x, y) = (self.meta[*l as usize], self.meta[*r as usize]); DagInfo { free: x.free.max(y.free), normal: x.normal && y.normal && self.is_app_normal(*l, *r), nodes: x.nodes.saturating_add(y.nodes).saturating_add(1) } }
         };
         let id = DagId::try_from(self.nodes.len()).ok()?;
-        self.ids.insert(node.clone(), id);
-        self.nodes.push(node);
-        self.meta.push(info);
+        self.ids.insert(node.clone(), id); self.nodes.push(node); self.meta.push(info);
         Some(id)
+    }
+
+    fn uses_index(&self, root: DagId, target: u32) -> bool {
+        if self.meta[root as usize].free <= target { return false; }
+        let (mut stack, mut seen) = (vec![(root, target)], HashSet::new());
+        while let Some((id, d)) = stack.pop() {
+            if self.meta[id as usize].free <= d || !seen.insert((id, d)) { continue; }
+            match self.nodes[id as usize] {
+                DagNode::Var(v) if v == d => return true,
+                DagNode::Lam(b) => match d.checked_add(1) { Some(d1) => stack.push((b, d1)), None => return true },
+                DagNode::App(l, r) => stack.extend([(r, d), (l, d)]),
+                DagNode::Repeat(_, g) => stack.push((g, d)),
+                _ => {}
+            }
+        }
+        false
     }
 
     fn is_collapsible_repeat_fn(&self, g: DagId) -> bool {
         match &self.nodes[g as usize] {
             DagNode::Nat(_) | DagNode::AddK(_) | DagNode::Repeat(_, _) => true,
-            DagNode::Lam(b) => matches!(self.nodes[*b as usize], DagNode::Var(0)) || self.meta[*b as usize].free == 0,
+            DagNode::Lam(b) => matches!(self.nodes[*b as usize], DagNode::Var(0)) || !self.uses_index(*b, 0),
             _ => false,
         }
     }
@@ -156,10 +163,7 @@ impl DagEngine {
         let (mut out, mut stack) = (Vec::<Node>::new(), vec![Emit::Visit(root, context)]);
         while let Some(step) = stack.pop() {
             match step {
-                Emit::PatchRight(pos) => {
-                    let len = out.len();
-                    if let NodeKind::App { right } = &mut out[pos].kind { *right = len; }
-                }
+                Emit::PatchRight(pos) => { let len = out.len(); if let NodeKind::App { right } = &mut out[pos].kind { *right = len; } }
                 Emit::Visit(mut id, d) => {
                     if out.len() >= max_nodes { return None; }
                     let mut k = 0u64;
@@ -168,11 +172,7 @@ impl DagEngine {
                     match &self.nodes[id as usize] {
                         DagNode::Var(idx) if u64::from(*idx) < d_in => out.push(Node { k, kind: NodeKind::Var(d_in - 1 - u64::from(*idx)) }),
                         DagNode::Nat(sn) => out.push(Node { k, kind: NodeKind::Nat(sn.to_biguint_bounded(MAX_EAGER_BITS)?) }),
-                        DagNode::App(l, r) => {
-                            let pos = out.len();
-                            out.push(Node { k, kind: NodeKind::App { right: 0 } });
-                            stack.extend([Emit::Visit(*r, d_in), Emit::PatchRight(pos), Emit::Visit(*l, d_in)]);
-                        }
+                        DagNode::App(l, r) => { let pos = out.len(); out.push(Node { k, kind: NodeKind::App { right: 0 } }); stack.extend([Emit::Visit(*r, d_in), Emit::PatchRight(pos), Emit::Visit(*l, d_in)]); }
                         _ => return None,
                     }
                 }
@@ -201,7 +201,16 @@ impl DagEngine {
     pub fn eval_as_sym_nat(&mut self, expr: &Expr, context: u64) -> Option<SymNat> {
         self.reset();
         let root = self.from_expr(expr, context)?;
-        if let DagNode::Nat(n) = &self.nodes[root as usize] { return Some(n.clone()); }
+        self.eval_id_as_sym_nat(root)
+    }
+
+    /// Probe an already-interned [`DagId`] as an exact [`SymNat`] (`App(App(root, AddK(1)), Acc(0))`)
+    /// without resetting the DAG arena or re-parsing.
+    pub fn eval_id_as_sym_nat(&mut self, root: DagId) -> Option<SymNat> {
+        let node = self.nodes.get(root as usize)?;
+        if let Some(n) = self.extract_sym_nat(root) { return Some(n); }
+        if matches!(node, DagNode::Var(_)) { return None; }
+        self.work = 0;
         let add1 = self.intern(DagNode::AddK(SymNat::one()))?;
         let acc0 = self.intern(DagNode::Acc(SymNat::zero()))?;
         let app1 = self.intern(DagNode::App(root, add1))?;
@@ -228,6 +237,9 @@ impl DagEngine {
         }
     }
 
+    fn intern_req(&mut self, node: DagNode) -> Result<DagId, DagStatus> { self.intern(node).ok_or(DagStatus::ExpandLimit) }
+    fn intern_identity(&mut self) -> Result<DagId, DagStatus> { let v = self.intern_req(DagNode::Var(0))?; self.intern_req(DagNode::Lam(v)) }
+
     fn lookup_cache(&self, op: Op) -> Option<CacheEntry> {
         match op {
             Op::Head(t) => self.head_cache.get(&t).copied(),
@@ -245,9 +257,6 @@ impl DagEngine {
             Op::Lift(t, d, i) => { self.lift_cache.insert((t, d, i), entry); }
         }
     }
-
-    fn intern_req(&mut self, node: DagNode) -> Result<DagId, DagStatus> { self.intern(node).ok_or(DagStatus::ExpandLimit) }
-    fn intern_identity(&mut self) -> Result<DagId, DagStatus> { let v = self.intern_req(DagNode::Var(0))?; self.intern_req(DagNode::Lam(v)) }
 
     fn fuse_app(&mut self, l: DagId, r: DagId) -> Result<(DagId, u64), DagStatus> {
         if let (DagNode::AddK(k), DagNode::Acc(v)) = (&self.nodes[l as usize], &self.nodes[r as usize]) {
@@ -271,15 +280,10 @@ impl DagEngine {
 
     fn fold_repeat(&mut self, k: &SymNat, g: DagId) -> Result<Option<DagId>, DagStatus> {
         match self.nodes[g as usize].clone() {
-            DagNode::Nat(m) => Ok(Some(self.intern_req(DagNode::Nat(
-                if m.is_zero() || m.is_one() || k.is_one() { m } else { m.pow(k) },
-            ))?)),
+            DagNode::Nat(m) => Ok(Some(self.intern_req(DagNode::Nat(if m.is_zero() || m.is_one() || k.is_one() { m } else { m.pow(k) }))?)),
             DagNode::AddK(m) => Ok(Some(self.intern_req(DagNode::AddK(k.mul(&m)))?)),
-            DagNode::Repeat(j, h) => {
-                let prod = k.mul(&j);
-                Ok(Some(if prod.is_zero() { self.intern_identity()? } else { self.intern_req(DagNode::Repeat(prod, h))? }))
-            }
-            DagNode::Lam(b) if matches!(self.nodes[b as usize], DagNode::Var(0)) || self.meta[b as usize].free == 0 => Ok(Some(g)),
+            DagNode::Repeat(j, h) => { let p = k.mul(&j); Ok(Some(if p.is_zero() { self.intern_identity()? } else { self.intern_req(DagNode::Repeat(p, h))? })) }
+            DagNode::Lam(b) if matches!(self.nodes[b as usize], DagNode::Var(0)) || !self.uses_index(b, 0) => Ok(Some(g)),
             _ => Ok(None),
         }
     }
@@ -426,8 +430,7 @@ mod tests {
 
     #[test]
     fn omega_cycle_in_few_ops() {
-        let w = decode_eid_u64(6, 0).unwrap();
-        let mut dag = DagEngine::new(20_000, 64);
+        let (w, mut dag) = (decode_eid_u64(6, 0).unwrap(), DagEngine::new(20_000, 64));
         let res = dag.normalize_expr(&app_e(w.clone(), w), 0);
         assert_eq!(res.status, DagStatus::Cycle);
         assert!(res.work < 30, "expected O(1) cycle detection, got work={}", res.work);
@@ -474,6 +477,13 @@ mod tests {
         let r7 = dag.normalize_expr(&e7, 0);
         assert_eq!(r7.status, DagStatus::Normal);
         assert_eq!(encode_eid(r7.expr.as_ref().unwrap(), 0).unwrap(), BigUint::from(0u32));
-        assert_eq!(dag.eval_as_sym_nat(&e7, 0), Some(SymNat::one()));
+        assert_eq!(dag.eval_id_as_sym_nat(r7.root), Some(SymNat::one()));
+
+        // O(1) pure-beta constant-lambda fast path (open var v0 at context=1, n = 10^100).
+        let huge = BigUint::from(10u32).pow(100);
+        let const_lam = lam_e(1, var_e(0)); // λv1. v0 (v1 unused, v0 free at ctx=1)
+        let r_const = dag.normalize_expr(&app_e(nat_e(huge), const_lam.clone()), 1);
+        assert_eq!((r_const.status, r_const.steps, r_const.expr), (DagStatus::Normal, 1, Some(const_lam)));
+        assert_eq!(dag.eval_id_as_sym_nat(r_const.root), None);
     }
 }

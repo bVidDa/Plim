@@ -7,6 +7,7 @@ pub mod census;
 pub mod dag;
 pub mod eval;
 pub mod limb_bridge;
+pub mod session;
 pub mod sym_nat;
 pub mod term;
 
@@ -22,9 +23,11 @@ pub use eval::{
     EvalResult, EvalStatus,
 };
 pub use limb_bridge::{
-    eval_closed_symbolic_with_limb, eval_lid_symbolic, partial_eval_dag_with_limb,
-    partial_eval_with_limb, PartialEvalStats, SymbolicTowerResult,
+    eval_closed_symbolic_with_engine, eval_closed_symbolic_with_limb, eval_lid_symbolic,
+    has_beta_redex, partial_eval_dag_with_engine, partial_eval_dag_with_limb,
+    partial_eval_with_engine, partial_eval_with_limb, PartialEvalStats, SymbolicTowerResult,
 };
+pub use session::{EvalSession, SessionEvalResult};
 pub use sym_nat::{SymExpr, SymNat, SymOp};
 pub use term::Term;
 

@@ -8,6 +8,7 @@ pub mod fmt;
 pub mod gamma;
 pub mod interop;
 pub mod peid;
+pub mod pid_compile;
 
 pub use eid::{
     decode_eid, decode_eid_u64, decode_eid_u64_fast, encode_eid, CodecError, Expr, Node, NodeKind,
@@ -26,6 +27,10 @@ pub use interop::{
 pub use peid::{
     decode_peid, decode_peid_u64, decode_pfid, decode_pfid_u64, encode_peid, encode_pfid,
     BridgedExpr, BridgedFunc, PEID_FORMAT_ID, PFID_FORMAT_ID,
+};
+pub use pid_compile::{
+    blind_nodes_to_limb_nodes, fid_to_limb_nodes, peid_to_lid, peid_to_limb_nodes, pfid_to_lid,
+    pfid_to_limb_nodes, pid_to_lid, pid_to_limb_nodes,
 };
 
 #[cfg(test)]

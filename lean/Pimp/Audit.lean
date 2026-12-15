@@ -3,13 +3,14 @@ import Pimp.Eid
 import Pimp.Fid
 import Pimp.Peid
 import Pimp.Semantics
+import Pimp.PidCompile
 
 /-!
 # Pimp Full Formal Verification Axiom Audit (`Pimp.Audit`)
 
-Aggregates all five Pimp formal proof modules (`Gamma`, `Eid`, `Fid`, `Peid`, `Semantics`)
-and runs `#print axioms` on every flagship theorem so `scripts/verify_lean.ps1` enforces
-zero `sorryAx` and zero custom/non-core axioms across the entire proof suite.
+Aggregates all six Pimp formal proof modules (`Gamma`, `Eid`, `Fid`, `Peid`, `Semantics`,
+`PidCompile`) and runs `#print axioms` on every flagship theorem so `scripts/verify_lean.ps1`
+enforces zero `sorryAx` and zero custom/non-core axioms across the entire proof suite.
 -/
 
 -- Pimp.Gamma: Elias-gamma bijection (ℕ ↔ ℕ × ℕ) and affine laws
@@ -64,3 +65,16 @@ zero `sorryAx` and zero custom/non-core axioms across the entire proof suite.
 #print axioms Pimp.Semantics.church_mul_sound
 #print axioms Pimp.Semantics.church_exp_sound
 #print axioms Pimp.Semantics.repeat_compose_sound
+#print axioms Pimp.Semantics.nat_const_lam_sound
+
+-- Pimp.PidCompile: canonical PID → LID pure-beta combinators & CPS soundness
+#print axioms Pimp.PidCompile.church_succ_sound
+#print axioms Pimp.PidCompile.church_is_pos_zero
+#print axioms Pimp.PidCompile.church_is_pos_succ
+#print axioms Pimp.PidCompile.church_and_sound
+#print axioms Pimp.PidCompile.church_pred_sound
+#print axioms Pimp.PidCompile.church_sub_sound
+#print axioms Pimp.PidCompile.delta_min_identities
+#print axioms Pimp.PidCompile.church_tuple3_select
+#print axioms Pimp.PidCompile.blind_add_pid_sound
+#print axioms Pimp.PidCompile.blind_call_unguarded_sound

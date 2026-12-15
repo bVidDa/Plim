@@ -52,6 +52,30 @@ enum StepOutcome {
     ExpandLimit,
 }
 
+/// Iterative stack-safe check whether De Bruijn index `target` occurs free in `term`.
+fn uses_var(term: &Term, target: u32) -> bool {
+    let mut stack = vec![(term, target)];
+    while let Some((cur, idx)) = stack.pop() {
+        match cur {
+            Term::Var(v) => {
+                if *v == idx {
+                    return true;
+                }
+            }
+            Term::Lam(b) => match idx.checked_add(1) {
+                Some(next) => stack.push((b, next)),
+                None => return true,
+            },
+            Term::App(l, r) => {
+                stack.push((r, idx));
+                stack.push((l, idx));
+            }
+            Term::Nat(_) | Term::AddK(_) | Term::Acc(_) => {}
+        }
+    }
+    false
+}
+
 fn step_normal(term: &Term, budget: &EvalBudget) -> StepOutcome {
     match term {
         Term::Var(_) | Term::Nat(_) | Term::AddK(_) | Term::Acc(_) => StepOutcome::Normal,
@@ -79,6 +103,12 @@ fn step_normal(term: &Term, budget: &EvalBudget) -> StepOutcome {
                     Term::AddK(k) => {
                         // Pure-beta: (λf x. f^n x) (λy. Succ^k y) = λx. Succ^(n*k) x.
                         StepOutcome::Stepped(Term::AddK(n * k))
+                    }
+                    Term::Lam(body)
+                        if matches!(body.as_ref(), Term::Var(0)) || !uses_var(body, 0) =>
+                    {
+                        // Pure-beta (n >= 1): (λf x. f^n x) (λy. B) -> λx. B (= λy. B) when y ∉ FV(B) or B == y.
+                        StepOutcome::Stepped(Term::Lam(body.clone()))
                     }
                     Term::Nat(m) => {
                         if m.is_zero() || m.is_one() {
@@ -410,5 +440,34 @@ mod tests {
         assert_eq!(res_r.len(), 2);
         assert_eq!(res_r[0].status, EvalStatus::NormalForm);
         assert_eq!(res_r[1].status, EvalStatus::NodeLimit);
+    }
+
+    #[test]
+    fn constant_lambda_pure_beta_fast_path() {
+        let huge = BigUint::from(10u32).pow(100);
+        // Open constant lambda: λy. v0 (De Bruijn Lam(Var(1))) does not use var 0.
+        let open_const = Term::Lam(Box::new(Term::Var(1)));
+        let res = normalize(app(Term::Nat(huge.clone()), open_const.clone()), EvalBudget::default());
+        assert_eq!((res.status, res.steps, res.term), (EvalStatus::NormalForm, 1, open_const));
+
+        // Closed constant lambda: λy. 42.
+        let closed_const = Term::Lam(Box::new(nat(42)));
+        let res_c = normalize(app(Term::Nat(huge), closed_const.clone()), EvalBudget::default());
+        assert_eq!((res_c.status, res_c.steps, res_c.term), (EvalStatus::NormalForm, 1, closed_const.clone()));
+
+        // n == 0 must still produce identity I, not closed_const.
+        let res_z = normalize(app(nat(0), closed_const), EvalBudget::default());
+        assert_eq!((res_z.status, res_z.term), (EvalStatus::NormalForm, Term::identity()));
+
+        // Non-constant lambda (λy. v0 y) uses var 0 and must expand normally for small n.
+        let uses0 = Term::Lam(Box::new(app(Term::Var(1), Term::Var(0))));
+        let res_u = normalize(app(nat(2), uses0), EvalBudget::default());
+        assert_eq!(
+            (res_u.status, res_u.term),
+            (
+                EvalStatus::NormalForm,
+                Term::Lam(Box::new(app(Term::Var(1), app(Term::Var(1), Term::Var(0)))))
+            )
+        );
     }
 }

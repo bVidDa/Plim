@@ -12,6 +12,8 @@ De Bruijn λ-calculus soundness theorems underlying `pimp-eval`'s fast paths:
 - `church_exp_sound`: `(num n) (num m) →* num (m ^ n)` for all `m, n : Nat` with `0 < n`.
 - `repeat_compose_sound`: `(num a) ((num b) f) x →* iter (a * b) f x` for all `a, b : Nat`
   and arbitrary `f, x : Term` (Stage 1 `Repeat(a * b, f)` fusion soundness).
+- `nat_const_lam_sound`: `(num n) (λ_. b) →* (λ_. b)` for all `0 < n` and arbitrary `b : Term`
+  (pure-beta constant-lambda conditional fast path with zero η-conversion).
 -/
 
 namespace Pimp.Semantics
@@ -297,6 +299,26 @@ theorem church_exp_sound (m n : Nat) (hn : 0 < n) :
   rw [lift_num]
   exact (powers m n hn).context lam Beta.body
 
+theorem lift_lift (d c : Nat) (h : d ≤ c) (t : Term) :
+    lift (c + 1) (lift d t) = lift d (lift c t) := by
+  induction t generalizing d c with
+  | var i =>
+    by_cases hid : i < d
+    · have hic : i < c := Nat.lt_of_lt_of_le hid h
+      have hic1 : i < c + 1 := Nat.lt_succ_of_lt hic
+      simp only [lift, ite_eq_left hid, ite_eq_left hic, ite_eq_left hic1]
+    · by_cases hic : i < c
+      · have hi1c1 : i + 1 < c + 1 := Nat.succ_lt_succ hic
+        simp only [lift, ite_eq_right hid, ite_eq_left hic, ite_eq_left hi1c1]
+      · have hle : c ≤ i := Nat.le_of_not_lt hic
+        have hi1c1 : ¬ (i + 1 < c + 1) := Nat.not_lt_of_ge (Nat.succ_le_succ hle)
+        have hi1d : ¬ (i + 1 < d) := Nat.not_lt_of_ge (Nat.le_succ_of_le (Nat.le_trans h hle))
+        simp only [lift, ite_eq_right hid, ite_eq_right hic, ite_eq_right hi1c1, ite_eq_right hi1d]
+  | lam b ih =>
+    rw [lift, lift, lift, lift, ih (d + 1) (c + 1) (Nat.succ_le_succ h)]
+  | app f a ihf iha =>
+    rw [lift, lift, lift, lift, ihf d c h, iha d c h]
+
 /-- Stage 1 `Repeat(a * b, f)` fusion soundness in pure-β:
     `(num a) ((num b) f) x →* iter (a * b) f x` for all `a, b : Nat` and arbitrary `f, x : Term`. -/
 theorem repeat_compose_sound (a b : Nat) (f x : Term) :
@@ -305,5 +327,18 @@ theorem repeat_compose_sound (a b : Nat) (f x : Term) :
     (fun h => Beta.left (Beta.right h))).trans ?_
   refine (church_apply a (lam (iter b (lift 0 f) (var 0))) x).trans ?_
   exact iter_lam_iter a b f x
+
+/-- Pure-β constant-lambda conditional fast-path soundness (zero η-conversion):
+    `(num n) (λ_. b) →* (λ_. b)` for all `n > 0` and arbitrary `b : Term`. -/
+theorem nat_const_lam_sound (n : Nat) (hn : 0 < n) (b : Term) :
+    Steps (app (num n) (lam (lift 0 b))) (lam (lift 0 b)) := by
+  cases n with
+  | zero => contradiction
+  | succ k =>
+    refine (apply_num (k + 1) (lam (lift 0 b))).trans ?_
+    rw [iter, lift, lift_lift 0 0 (Nat.le_refl 0) b]
+    apply Steps.next (Beta.body Beta.root)
+    rw [subst_lift]
+    exact .refl
 
 end Pimp.Semantics

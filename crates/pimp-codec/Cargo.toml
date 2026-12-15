@@ -6,6 +6,8 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+blind-bigint.workspace = true
+blind-codec.workspace = true
 limb-codec.workspace = true
 num-bigint.workspace = true
 num-integer.workspace = true
