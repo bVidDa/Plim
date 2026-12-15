@@ -95,6 +95,6 @@ eval $fib_loop(10)                             # 55
 eval $fib_loop(100)                            # 354224848179261915075
 eval $swap_if(1, 10, 20)                       # (20, 10)
 eval $swap_if(0, 10, 20)                       # (10, 20)
-eval $collatz_until_halt(27, 1000000000000)    # (0, 1, 0, 0, 1)
+eval $collatz_until_halt(27, 1000000000000)    # (14, 0, 0, 1, 0) — while (x) stops at first pass t = 14 where x hits 0 (Rule B3 stop_variable = Some(x))
 eval $gcd(48, 18)                              # 6
 eval $gcd(1071, 462)                           # 21

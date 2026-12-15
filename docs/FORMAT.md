@@ -1,6 +1,6 @@
-# Format Specification (`Pimp v0.1.0` — `eid-v1`, `fid-v1`, `peid-v1`, `pfid-v1`)
+# Format Specification (`Pimp v0.2.0` — `eid-v1`, `fid-v1`, `peid-v1`, `pfid-v1`)
 
-- **Specification Version:** `v0.1.0` (frozen)
+- **Release Version:** `v0.2.0` (codec bijections `eid-v1`, `fid-v1`, `peid-v1`, `pfid-v1` remain frozen at `v0.1.0` with zero breaking changes)
 - **Expression Format Identifier:** `"eid-v1"`
 - **Function Format Identifier:** `"fid-v1"`
 - **Bridged Expression Format Identifier:** `"peid-v1"`
@@ -14,7 +14,7 @@ This specification defines four exact, deterministic, gapless, duplicate-free bi
 3. `peid-v1`: $\mathbb{N} \leftrightarrow (\vec{P},\, \mathsf{Expr}(|\vec{P}|))$ — expressions bridged to a canonical sorted table of positive Blind `PID`s ($1 \le P_0 < \dots < P_{p-1}$).
 4. `pfid-v1`: $\mathbb{N} \leftrightarrow (\vec{P},\, \mathsf{Func}(|\vec{P}|))$ — functions bridged to a canonical sorted table of positive Blind `PID`s.
 
-It also defines the lossless `EID <-> LID` interoperability regimes with `Limb v0.7.0` (`nuevo-lambda`).
+It also defines the lossless `EID <-> LID` interoperability regimes and canonical pure-$\beta$ `PID / PEID / FID / PFID -> LID` compilation targeting `Limb v0.7.0` (`nuevo-lambda`).
 
 ---
 
@@ -214,12 +214,15 @@ return gamma_encode(p, acc)
 
 ---
 
-## 5. `EID <-> LID` (`Limb`) Three-Regime Interop
+## 5. `EID <-> LID` & Canonical `PID / PEID / FID / PFID -> LID` Interop (`Limb`)
 
-`Limb v0.7.0` (`nuevo-lambda`, `limb_codec::Node` / `limb_codec::Rank`) defines a pure-$\beta$ $\lambda$-calculus bijection with no native `Nat` leaf. Pimp provides lossless, zero-float preorder interop (`pimp_codec::interop`):
+`Limb v0.7.0` (`nuevo-lambda`, `limb_codec::Node` / `limb_codec::Rank`) defines a pure-$\beta$ $\lambda$-calculus bijection with no native `Nat` leaf. Pimp provides lossless, zero-float preorder interop (`pimp_codec::interop`) and canonical pure-$\beta$ compilation from every Blind and Pimp ID family into closed `Limb` terms (`pimp_codec::pid_compile`):
 
-- **`Limb -> Pimp` (`limb_nodes_to_pimp` / `lid_to_eid`):** Exact 1-to-1 embedding for every `context >= 0`: every `limb_codec::Node` maps directly to `pimp_codec::Node` (`APP` $\mapsto$ `NodeKind::App { right }`, variable level `v` $\mapsto$ `NodeKind::Var(v)`), preserving `k` and preorder jump indices identically.
-- **`Pimp -> Limb` (`pimp_to_limb_nodes` / `eid_to_lid`):** Parameterized by `NatToLimb`, providing a strict `Nat`-free baseline plus three translation regimes for `NodeKind::Nat(c)` leaves:
+### 5.1 `Limb -> Pimp` (`limb_nodes_to_pimp` / `lid_to_eid`)
+Exact 1-to-1 embedding for every `context >= 0`: every `limb_codec::Node` maps directly to `pimp_codec::Node` (`APP` $\mapsto$ `NodeKind::App { right }`, variable level `v` $\mapsto$ `NodeKind::Var(v)`), preserving `k` and preorder jump indices identically.
+
+### 5.2 `Pimp -> Limb` (`pimp_to_limb_nodes` / `eid_to_lid`)
+Parameterized by `NatToLimb`, providing a strict `Nat`-free baseline plus three translation regimes for `NodeKind::Nat(c)` leaves:
 
 | Mode (`NatToLimb`) | Handling of `Nat(c)` | Complexity & Depth | Primary Use Case |
 |---|---|---|---|
@@ -227,6 +230,30 @@ return gamma_encode(p, acc)
 | `Unfold { max_nat }` | Exact pure-$\beta$ Church numeral $\lambda f.\,\lambda x.\, f^c x$ for $c \le \text{max\_nat}$; else `Err(NatTooLarge)` | $O(c)$ nodes, depth $O(c)$ | CLI `eid-to-lid` (default `max_nat = 256`) and exact `limb_codec::decode_church` validation. |
 | `BalancedBinary` | `0, 1, 2` directly as $\lambda f.\,\lambda x.\, f^c x$; for $c \ge 3$, splits $c = \text{hi} \cdot 2^{\lfloor \text{bits}(c)/2 \rfloor} + \text{lo}$ using pure-$\beta$ `add` ($\lambda f.\,\lambda x.\, (\text{hi}'\, f)\, (\text{lo}\, f\, x)$), `mul` ($\lambda f.\, \text{hi}\, (2^h\, f)$), and `pow` ($h\, 2$) | $O(\log c)$ nodes, app depth $O(\log \log c) \ll 64$ | Feeding arbitrarily large Pimp `Nat`s (e.g., $10^{20}$) into `Limb::symbolic_tree`. |
 | `AbstractAsFree { nat_table, base_level }` | Deduplicates distinct `Nat(c)` leaves into `nat_table`, replaces each with free variable `base_level + idx`, and shifts original levels $\ge \text{base\_level}$ up by `nat_table.len()` (capture-free) | $O(|E|)$ nodes, $O(1)$ per `Nat` | Stage 1 `Limb` partial evaluation at `limb_context = context + nat_table.len()`, preserving opaque PIDs `0..context` and reversing losslessly via `substitute_abstracted_nats`. |
+
+### 5.3 Canonical `PID / PEID / FID / PFID -> LID` Compilation
+
+Every Blind TIPL program (`PID >= 1`), bridged expression (`PEID`), pure function (`FID`), and bridged function (`PFID`) compiles deterministically into a closed, zero-$\eta$, pure-$\beta$ `Limb` preorder tape (`Vec<limb_codec::Node>`) and exact canonical `LID` (`limb_codec::Rank`) via `pimp_codec::pid_compile` (`wasm32`-clean, zero floats):
+
+- **`blind_nodes_to_limb_nodes(nodes)` / `pid_to_limb_nodes(pid)` / `pid_to_lid(pid)`:**
+  - Decodes `pid >= 1` via `blind_codec::decode`, validates register disjointness and call-header restrictions, computes canonical width $W = \max(\text{reg}) + 1$, and compiles to a closed pure-$\beta$ Church CPS term of type:
+    $$\lambda r_0 \dots \lambda r_{W-1}.\; \lambda k.\; k\, v'_0 \dots v'_{W-1}$$
+    matching Pimp's exact CPS $W$-tuple convention (`SEMANTICS.md` Section 4.1).
+  - Covers **all 18 ordinary TIPL row shapes** (`|sources| ∈ {1, 2}`, `|guards| ∈ {0, 1, 2}`, `|targets| ∈ {0, 1, 2}`):
+    - *Unguarded 1-source transfers* (`|sources| = 1, |guards| = 0`): symbolic `RegVal` (`Zero` / `Var` / `Sum`) tracking compiles linear moves, clears, copies, and sums directly into normal-form Church additions with **zero auxiliary helper combinators** (e.g., canonical 3-register `$add` `(0||2); (1||2)` compiles directly to **`19` normal-form `limb_codec::Node`s**: $\lambda r_0\, r_1\, r_2\, k.\; k\, (\lambda f\, x.\, x)\, (\lambda f\, x.\, x)\, (\lambda f\, x.\, r_2\, f\, (r_0\, f\, (r_1\, f\, x)))$).
+    - *Guarded 1-source & 2-source delta rows* (`|guards| >= 1` or `|sources| = 2`): lazily binds only the actually referenced pure-$\beta$ Church combinators (`Succ`, `Add`, `IsPos = λn. n (λ_. true) false`, `And = λp q. p q false`, Kleene's 11-node `Pred = λn f x. n (λg h. h (g f)) (λu. x) (λu. u)`, `Sub = λa b. b Pred a`) in a single outer `let`-chain, using the exact saturating-subtraction identity $\min(a, b) = a - (a - b)$ (`Pimp.PidCompile.delta_min_identities`).
+  - Covers **all 4 bounded `CALL` block shapes** (`|timer| = 1`, `|guard| ∈ {0, 1}`, `|counter| ∈ {0, 1}`):
+    - *Unguarded `CALL`* (`[t ...]` / `[t||c ...]`): iterates the active-register CPS body tuple directly via Church numeral `t step init` (`Pimp.PidCompile.blind_call_unguarded_sound`), zeroing `t` and adding `t` to `c` when present.
+    - *Guarded `CALL`* (`[t|g ...]` / `[t|g|c ...]`): threads remaining timer `rem` (and optional counter `cnt`) inside the active CPS state tuple, branching each tick on `IsPos(g)` and updating `rem := Pred(rem)` / `cnt := Succ(cnt)` only when the guard holds.
+- **`peid_to_limb_nodes(be, strat)` / `peid_to_lid(be, strat)`:**
+  - Compiles every imported `PID` $P_0 < \dots < P_{p-1}$ to closed Limb tapes $L_0, \dots, L_{p-1}$ and binds them around the translated body (`pimp_to_limb_nodes(&be.expr, p, strat)`):
+    $$((\lambda P_0 \dots \lambda P_{p-1}.\; \langle \text{expr} \rangle)\; L_0) \dots L_{p-1}.$$
+  - When `p == 0`, returns the translated inner expression directly with zero wrapper nodes.
+- **`fid_to_limb_nodes(func, ctx, strat)` (and `FID -> LID` via `limb_codec::encode` / `pfid_to_lid` with `pids = []`):**
+  - Single-output (`m == 1`): lowers via `lower_single_output` and translates with `pimp_to_limb_nodes`.
+  - Multi-output (`m >= 2`): wraps returns in a CPS $m$-tuple continuation $\lambda x_0 \dots x_{k-1}.\; (\text{assigns}\dots)\; (\lambda \text{cont}.\; \text{cont}\, R_0 \dots R_{m-1})$.
+- **`pfid_to_limb_nodes(bf, strat)` / `pfid_to_lid(bf, strat)`:**
+  - Composes `fid_to_limb_nodes` with the same `((λP_0..P_{p-1}. <func>) L_0) ... L_{p-1}` binding envelope, encoding directly to a closed `limb_codec::Rank` (`LID`).
 
 ---
 
@@ -289,10 +316,14 @@ return gamma_encode(p, acc)
 
 ### 6.5 Machine-Checked Lean 4.36.0 Proof Suite
 
-All core codec bijections and operational soundness theorems in this specification are formally verified in Lean `4.36.0` under `lean/Pimp/` (7 modules, **43 audited theorems**, **0 `sorry` / `sorryAx`**, **0 custom axioms**):
-- `Pimp.Gamma` (5 theorems): `gammaDecode_gammaEncode`, `gammaEncode_gammaDecode`, `gammaEncode_affine`, `gammaEncode_zero`, `gammaDecode_even`.
-- `Pimp.Eid` (14 theorems): `decodeHead_encodeHead`, `encodeHead_decodeHead`, `decodeHead_valid` across all 4 regimes (`more ∈ {false, true}` × `k < 8` / `k ≥ 8`), `eid_nat_closed_form`, `decodeHead_nat_closed_form`, and golden vectors `golden_eid_0..8`.
-- `Pimp.Fid` (7 theorems): `decodeFidHeader_encodeFidHeader`, `encodeFidHeader_decodeFidHeader`, `fid_wrapper_law` (`FID(8 * eid)`), and golden vectors `golden_fid_0, 1, 2, 4`.
-- `Pimp.Peid` (8 theorems): `decodePidTable_encodePidTable`, `encodePidTable_decodePidTable`, `decodePidTable_valid`, `peid_empty_law`, `decodePidTable_empty`, `peid_one_pid`, `decodePfidHeader_encodePfidHeader`, `encodePfidHeader_decodePfidHeader`.
-- `Pimp.Semantics` (9 theorems): `zero_apply_eq_id`, `id_ne_one`, `normal_I`, `church_normal`, `church_apply`, `church_add_sound`, `church_mul_sound`, `church_exp_sound`, `repeat_compose_sound`.
-- `Pimp.Format` & `Pimp.Audit`: aggregate `#print axioms` gate modules enforced automatically by `scripts/verify_lean.ps1` and `scripts/verify_all.ps1`.
+All core codec bijections, pure-$\beta$ fast-path operational rules, and canonical `PID -> LID` compilation combinators in this specification are formally verified in Lean `4.36.0` under `lean/Pimp/` (**8 modules**, **54 audited theorems**, **`4.11 s`** full build & audit, **0 `sorry` / `sorryAx`**, **0 custom axioms**):
+
+| Lean Module | Audited Theorems | Scope |
+|---|---:|---|
+| `Pimp.Gamma` | `5` | `gammaDecode_gammaEncode`, `gammaEncode_gammaDecode`, `gammaEncode_affine`, `gammaEncode_zero`, `gammaDecode_even`. |
+| `Pimp.Eid` | `14` | `decodeHead_encodeHead`, `encodeHead_decodeHead`, `decodeHead_valid` across all 4 regimes (`more ∈ {false, true}` × `k < 8` / `k ≥ 8`), `eid_nat_closed_form`, `decodeHead_nat_closed_form`, golden vectors `golden_eid_0..8`. |
+| `Pimp.Fid` | `7` | `decodeFidHeader_encodeFidHeader`, `encodeFidHeader_decodeFidHeader`, `fid_wrapper_law` (`FID(8 * eid)`), golden vectors `golden_fid_0, 1, 2, 4`. |
+| `Pimp.Peid` | `8` | `decodePidTable_encodePidTable`, `encodePidTable_decodePidTable`, `decodePidTable_valid`, `peid_empty_law`, `decodePidTable_empty`, `peid_one_pid`, `decodePfidHeader_encodePfidHeader`, `encodePfidHeader_decodePfidHeader`. |
+| `Pimp.Semantics` | `10` | `zero_apply_eq_id`, `id_ne_one`, `normal_I`, `church_normal`, `church_apply`, `church_add_sound`, `church_mul_sound`, `church_exp_sound`, `repeat_compose_sound`, `nat_const_lam_sound` (`Nat(n >= 1) (λ_. b) ->* λ_. b`). |
+| `Pimp.PidCompile` | `10` | `church_succ_sound`, `church_is_pos_zero`, `church_is_pos_succ`, `church_and_sound`, `church_pred_sound`, `church_sub_sound`, `delta_min_identities`, `church_tuple3_select`, `blind_add_pid_sound`, `blind_call_unguarded_sound`. |
+| `Pimp.Format` & `Pimp.Audit` | *(gates)* | Aggregate `#print axioms` verification modules (all 54 theorems) enforced automatically by `scripts/verify_lean.ps1` and `scripts/verify_all.ps1`. |

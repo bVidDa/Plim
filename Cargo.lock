@@ -162,7 +162,7 @@ dependencies = [
 
 [[package]]
 name = "pimp-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "num-bigint",
  "pimp-codec",
@@ -172,7 +172,7 @@ dependencies = [
 
 [[package]]
 name = "pimp-codec"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "blind-bigint",
  "blind-codec",
@@ -184,7 +184,7 @@ dependencies = [
 
 [[package]]
 name = "pimp-eval"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "blind-bigint",
  "blind-codec",
@@ -201,7 +201,7 @@ dependencies = [
 
 [[package]]
 name = "pimp-xd"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "blind-bigint",
  "blind-codec",

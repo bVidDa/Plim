@@ -1,0 +1,240 @@
+# `pimp` Bridge & RPC Contract (`v0.2.0` / `pimp-rpc-1`)
+
+Versioned interoperability contract governing the machine-readable surfaces of **Pimp `v0.2.0`**:
+- **Persistent NDJSON RPC server:** `pimp rpc` (protocol `"pimp-rpc-1"` over `stdin`/`stdout`)
+- **One-shot CLI `--json` & compilation commands:** `--json` across CLI subcommands, plus `compile-pid`, `pid-to-lid`, `peid-to-lid`, and `fid-to-lid`
+- **Canonical cross-engine identity:** exact `EID` / `FID` / `PEID` / `PFID` bijections bridging **Limb `v0.7.0`** (`LID` / BLC) and **Blind `v2.7.0`** (`PID` / `RegionIr`)
+
+---
+
+## 1. Core Soundness Invariants
+
+1. **Zero floating-point arithmetic (`0` floats):** No `f32` or `f64` exists anywhere in the JSON parser, RPC dispatcher, codecs, evaluators, or telemetry. Every numeric quantity is an exact non-negative integer (`u64`, `usize`, or arbitrary-precision `BigUint`).
+2. **Pure-$\beta$ semantics (zero $\eta$-conversion):** Every evaluator, `PID -> LID` compiler, and codec preserves exact $\beta$-equivalence without $\eta$ (`I = λv0. v0` and `1 = λv0. λv1. v0 v1` are distinct $\beta$-normal forms).
+3. **Certified `NonTerminating` status:** `EvalStatus::NonTerminating` is reported only when `EvalSession` detects an exact hash-consed cycle (`is_cycle = true`) or Blind's `Pool::first_zero_until` returns `StopResult::Never` (Rule B4). Resource exhaustion always reports `"StepLimit"`, `"NodeLimit"`, or `"ExpandLimit"`.
+4. **Warm session reuse:** `RpcSession` holds a single persistent `pimp_xd::XdSession` — combining one warm `EvalSession` (`Limb::Engine` + `DagEngine`), one persistent `Blind::Pool`, cached `RegionIr`s (`ir_by_pid`), and pre-compiled `FastBlindPlan`s — eliminating cold-start allocation and re-analysis overhead across requests.
+
+---
+
+## 2. Exact Arithmetic & Serialization Wire Rules
+
+Implemented by the zero-dependency RFC-8259 parser/writer in `crates/pimp-cli/src/json.rs`:
+
+| Domain | Rust Type | JSON Output (`pimp rpc` / `--json`) | JSON Request Input |
+|---|---|---|---|
+| Bijective IDs (`EID`, `FID`, `PEID`, `PFID`, `PID`, `LID`) | `BigUint` | Exact base-10 JSON string (`"73240390182405748261338786279952257"`) | Dual: JSON integer **or** base-10 string |
+| Evaluated `Nat` values & `total_logical_steps` | `BigUint` | Exact base-10 JSON string (`"354224848179261915075"`) | Dual: JSON integer **or** base-10 string |
+| Census counters (`start`, `end`, `count`, `normal_forms`, ...) | `BigUint` / `u64` / `usize` | Exact base-10 JSON string (`"100000"`) | Dual: JSON integer **or** base-10 string |
+| Small metadata (`arity`, `nodes`, `width`, `steps`, `limb_steps`, `blind_calls`, `mod_7`, `mod_1000`, `work`) | `u64` / `usize` | JSON integer (`19`) | Dual: JSON integer **or** base-10 string |
+| Exact BLC bitstrings & formatted λ/JS expressions | `String` | JSON string (`"0000000001..."`) | JSON string |
+
+- **IEEE-754 safety:** All `BigUint` values (IDs, arbitrary-precision naturals, logical step totals, and census counts) serialize as base-10 JSON strings so JavaScript/JSON clients never lose precision above $2^{53} - 1$.
+- **Verbatim numeric lexemes:** `parse_json` stores parsed JSON numbers verbatim as `JsonValue::Num(String)` without ever invoking float parsing; `as_u64()` and `as_biguint()` accept both `JsonValue::Num` and `JsonValue::Str` consisting exclusively of ASCII digits `[0-9]+`, rejecting negative numbers, fractions, and scientific notation.
+- **Nesting guard:** `MAX_JSON_DEPTH = 64` caps array/object nesting depth during parsing; deeper payloads fail with `parse_error`.
+
+---
+
+## 3. Transport & Envelopes (`pimp rpc` / `pimp-rpc-1`)
+
+Launch `pimp rpc`. Write one UTF-8 JSON request object per newline (`\n`) on `stdin`; read one compact single-line JSON response flushed immediately on `stdout`. Blank/whitespace-only lines are ignored. The server terminates cleanly on `stdin` EOF or broken `stdout` pipe.
+
+### Request Envelope
+```json
+{"id": 1, "method": "eval", "params": {"eid": "7"}}
+```
+- `id`: any JSON value (echoed verbatim in the response; defaults to `null` if omitted).
+- `method`: required string naming one of the 7 RPC methods.
+- `params`: optional JSON object (omitted or `null` is treated as `{}`).
+
+### Success Response Envelope
+```json
+{"id": 1, "ok": true, "protocol": "pimp-rpc-1", "result": {"kind": "eid", "eid": "7", "context": 0, "status": "NormalForm", "is_cycle": false, "steps": 1, "normal_eid": "0", "formatted": "λv0. v0", "nat": "1"}}
+```
+
+### Error Response Envelope
+```json
+{"id": 1, "ok": false, "protocol": "pimp-rpc-1", "error": {"code": "invalid_params", "message": "eval requires one of 'eid', 'lid', or 'peid'"}}
+```
+
+### Error Codes
+| Code | Condition |
+|---|---|
+| `parse_error` | Malformed RFC-8259 JSON, trailing tokens, invalid escape/surrogate, or nesting depth `> 64`. |
+| `invalid_request` | Request is not a JSON object or is missing a string `"method"` field. |
+| `method_not_found` | Unknown `"method"` name. |
+| `invalid_params` | `"params"` is not an object, missing required field, invalid integer/type, or unknown `op`/`kind`. |
+| `not_found` | Requested `.xd` symbol name does not exist in `compile_pid` (`source`/`path` + `name`). |
+| `exec_error` | Codec error, `.xd` parse/compile/runtime error, Blind/Limb evaluation failure, or `max_nat` limit exceeded. |
+
+---
+
+## 4. Method Reference (7 Methods)
+
+### 4.1 `ping`
+Health check / latency probe against the warm `RpcSession`.
+
+- **Params:** `{}`
+- **Result:** `{"pong": true}`
+
+```json
+// Request
+{"id": 1, "method": "ping"}
+// Response
+{"id": 1, "ok": true, "protocol": "pimp-rpc-1", "result": {"pong": true}}
+```
+
+---
+
+### 4.2 `version`
+Reports the crate version, RPC protocol ID, and frozen codec format identifiers.
+
+- **Params:** `{}`
+- **Result:** `{"crate_version": str, "protocol": "pimp-rpc-1", "formats": ["eid-v1", "fid-v1", "peid-v1", "pfid-v1"]}`
+
+```json
+// Request
+{"id": 2, "method": "version"}
+// Response
+{"id": 2, "ok": true, "protocol": "pimp-rpc-1", "result": {"crate_version": "0.2.0", "protocol": "pimp-rpc-1", "formats": ["eid-v1", "fid-v1", "peid-v1", "pfid-v1"]}}
+```
+
+---
+
+### 4.3 `codec`
+Decodes canonical `EID`, `FID`, `PEID`, or `PFID` integers and performs lossless `EID <-> LID` conversion.
+
+- **Params:**
+  - `op` (required str): `"decode_eid" | "decode_fid" | "decode_peid" | "decode_pfid" | "eid_to_lid" | "lid_to_eid"`
+  - `id` (required int|str): non-negative exact integer ID
+  - `context` (optional int|str, default `0`): binder depth (used by `decode_eid`, `decode_fid`, `eid_to_lid`, `lid_to_eid`)
+  - `max_nat` (optional int|str, default `256`): maximum `Nat(c)` unfolded by `eid_to_lid`
+- **Result by `op`:**
+  - `decode_eid`: `{"op", "id": str, "context": u64, "formatted": str, "js": str, "nodes": usize}`
+  - `decode_fid`: `{"op", "id": str, "context": u64, "arity": u64, "assigns": usize, "outputs": usize, "formatted": str, "js": str}`
+  - `decode_peid`: `{"op", "id": str, "pids": [str], "nodes": usize, "formatted": str}`
+  - `decode_pfid`: `{"op", "id": str, "pids": [str], "arity": u64, "assigns": usize, "outputs": usize, "formatted": str}`
+  - `eid_to_lid`: `{"op", "eid": str, "context": u64, "lid": str}`
+  - `lid_to_eid`: `{"op", "lid": str, "context": u64, "eid": str, "formatted": str}`
+
+```json
+// Request
+{"id": 3, "method": "codec", "params": {"op": "decode_peid", "id": "1"}}
+// Response
+{"id": 3, "ok": true, "protocol": "pimp-rpc-1", "result": {"op": "decode_peid", "id": "1", "pids": ["1"], "nodes": 1, "formatted": "[P0=PID(1)] P0"}}
+```
+
+---
+
+### 4.4 `eval`
+Evaluates a single canonical `EID`, `LID` (normal or symbolic tower mode), or bridged `PEID` using the warm `EvalSession` and persistent `Blind::Pool`.
+
+- **Params:**
+  - Exactly one target: `eid` (int|str), `lid` (int|str), or `peid` (int|str)
+  - Optional: `context` (int|str, default `0`), `max_steps` (int|str, default `20000`), `max_nodes` (int|str, default `8192`)
+  - For `lid` only: `mode` (`"normal"` default | `"symbolic"`), `max_work` (default `16384`), `max_bits` (default `65536`)
+- **Result:**
+  - `eid`: `{"kind": "eid", "eid": str, "context": u64, "status": str, "is_cycle": bool, "steps": usize, "normal_eid": str|null, "formatted": str|null, "nat": str|null}`
+  - `lid` (`mode = "normal"`): `{"kind": "lid", "mode": "normal", "lid": str, "context": u64, "status": str, "is_cycle": bool, "steps": usize, "normal_lid": str|null, "formatted": str|null}`
+  - `lid` (`mode = "symbolic"`): `{"kind": "lid", "mode": "symbolic", "lid": str, "is_church": bool, "label": str, "exact": str|null, "mod_7": u64, "mod_1000": u64, "work": usize}`
+  - `peid`: `{"kind": "peid", "peid": str, "pids": [str], "status": str, "formatted": str, "nat": str|null, "stats": {"blind_calls": u64, "blind_t1_calls": u64, "blind_tn_calls": u64, "total_logical_steps": str, "zero_shortcuts": u64}}`
+- **Status values:** `"NormalForm" | "NonTerminating" | "StepLimit" | "NodeLimit" | "ExpandLimit"`.
+
+```json
+// Request (symbolic tower)
+{"id": 4, "method": "eval", "params": {"lid": 49893849, "mode": "symbolic"}}
+// Response
+{"id": 4, "ok": true, "protocol": "pimp-rpc-1", "result": {"kind": "lid", "mode": "symbolic", "lid": "49893849", "is_church": true, "label": "N(2^(2^50331648))", "exact": null, "mod_7": 2, "mod_1000": 936, "work": 67}}
+```
+
+---
+
+### 4.5 `run`
+Parses, compiles, and executes a unified `.xd` script (inline `source` or sandboxed file `path` with relative `import` support) on the warm `XdSession`.
+
+- **Params:**
+  - `source` (str) **or** `path` (str)
+  - `enable_limb_opt` (optional bool, default `true`): toggle Stage 1 `Limb` partial evaluation
+  - `persist` (optional bool, default `false`): if `false`, clears `xd.env` and `xd.fast_plans` before running while keeping the warm `Blind::Pool`, `ir_by_pid`, and `EvalSession`; if `true`, preserves top-level `$program`/`$function`/`$global` bindings across consecutive `run` calls
+  - `max_steps` (optional int|str, default `20000`), `max_nodes` (optional int|str, default `8192`)
+- **Result:**
+  - `symbols`: array of `{"name": str, "kind": "program"|"function"|"global", "arity": u64, "assigns": usize, "outputs": usize, "fid": str|null, "eid": str|null, "pfid": str|null, "peid": str|null, "pids": [str]}`
+  - `outputs`: array of `{"values": [{"formatted": str, "nat": str|null, "steps": usize, "status": str}], "stats": {"fused_blind_hit": bool, "limb_steps": u64, "limb_input_nodes": usize, "limb_output_nodes": usize, "blind_calls": u64, "blind_t1_calls": u64, "blind_tn_calls": u64, "total_logical_steps": str, "zero_shortcuts": u64}}`
+
+```json
+// Request
+{"id": 5, "method": "run", "params": {"source": "program $add(x, y) { 0=[r] (x||r) (y||r) }\neval $add(20, 22)"}}
+// Response
+{"id": 5, "ok": true, "protocol": "pimp-rpc-1", "result": {"symbols": [{"name": "$add", "kind": "program", "arity": 2, "assigns": 0, "outputs": 1, "fid": null, "eid": null, "pfid": null, "peid": null, "pids": ["3065"]}], "outputs": [{"values": [{"formatted": "42", "nat": "42", "steps": 1, "status": "NormalForm"}], "stats": {"fused_blind_hit": true, "limb_steps": 0, "limb_input_nodes": 0, "limb_output_nodes": 0, "blind_calls": 1, "blind_t1_calls": 1, "blind_tn_calls": 0, "total_logical_steps": "1", "zero_shortcuts": 0}}]}}
+```
+
+---
+
+### 4.6 `census`
+Runs a parallel normal-form equivalence-class census over a contiguous ID range (`eid`, `fid`, or `peid`).
+
+- **Params:**
+  - `kind` (required str): `"eid" | "fid" | "peid"`
+  - `start` (required int|str): inclusive start ID
+  - `count` (required int|str): number of IDs to evaluate
+  - `context` (optional int|str, default `0`): binder depth (for `"eid"` / `"fid"`)
+  - `max_steps` (optional int|str, default `5000`)
+- **Result:** All counts serialized as exact base-10 strings:
+  `{"kind", "start", "end", "count", "normal_forms", "cycles", "step_limits", "node_limits", "expand_limits", "direct_nat_nf", "church_nat_readable", "distinct_nf_eids", "max_steps_seen", "top_classes": [{"nf_eid", "count", "min_eid", "sample_fmt"}]}`
+
+```json
+// Request
+{"id": 6, "method": "census", "params": {"kind": "eid", "start": 0, "count": 100}}
+// Response
+{"id": 6, "ok": true, "protocol": "pimp-rpc-1", "result": {"kind": "eid", "start": "0", "end": "100", "count": "100", "normal_forms": "100", "cycles": "0", "step_limits": "0", "node_limits": "0", "expand_limits": "0", "direct_nat_nf": "33", "church_nat_readable": "67", "distinct_nf_eids": "61", "max_steps_seen": "5", "top_classes": [{"nf_eid": "0", "count": "26", "min_eid": "0", "sample_fmt": "λv0. v0"}]}}
+```
+
+---
+
+### 4.7 `compile_pid`
+Cross-compiles canonical IDs in either direction:
+1. **Blind/Pimp $\to$ Limb (`pid`, `peid`, or `pfid`):** compiles a Blind `PID`, bridged `PEID`, or bridged `PFID` into its canonical closed pure-$\beta$ `Limb` `LID` (plus exact BLC bitstring, formatted λ-term, node count, and width for `pid`).
+2. **`.xd` $\to$ Blind `PID` (`source` or `path` + `name`):** compiles a `.xd` `$program` or fusible `$function` (`FastBlindPlan`) lazily to its canonical Blind `PID`.
+
+- **Params (one of four forms):**
+  - `{"pid": int|str}`
+  - `{"peid": int|str, "max_nat"?: int|str (default 256)}`
+  - `{"pfid": int|str, "max_nat"?: int|str (default 256)}`
+  - `{"source"|"path": str, "name": str, "enable_limb_opt"?: bool (default true)}`
+- **Result:**
+  - `pid`: `{"kind": "pid", "pid": str, "lid": str, "blc": str, "lam": str, "nodes": usize, "width": usize}`
+  - `peid`: `{"kind": "peid", "peid": str, "lid": str}`
+  - `pfid`: `{"kind": "pfid", "pfid": str, "lid": str}`
+  - `xd`: `{"kind": "xd", "name": str, "fusible": bool, "pid": str|null}`
+
+```json
+// Request (canonical Blind $add PID 3065 -> Limb LID, 19 normal-form nodes)
+{"id": 7, "method": "compile_pid", "params": {"pid": "3065"}}
+// Response (abbreviated lid/blc)
+{"id": 7, "ok": true, "protocol": "pimp-rpc-1", "result": {"kind": "pid", "pid": "3065", "lid": "...", "blc": "0000000001...", "lam": "λv0. λv1. λv2. λv3. ...", "nodes": 19, "width": 3}}
+```
+
+```json
+// Request (fuse .xd $poly function into a single canonical Blind PID)
+{"id": 8, "method": "compile_pid", "params": {"path": "examples/arithmetic_hybrid.xd", "name": "$poly"}}
+// Response
+{"id": 8, "ok": true, "protocol": "pimp-rpc-1", "result": {"kind": "xd", "name": "$poly", "fusible": true, "pid": "..."}}
+```
+
+---
+
+## 5. One-Shot CLI `--json` & `v0.2.0` Compilation Commands
+
+The CLI shares the exact JSON serializers in `crates/pimp-cli/src/cmd_rpc.rs` so `--json` output matches `pimp rpc` payloads field-for-field:
+
+```text
+pimp rpc
+pimp compile-pid <script.xd> <$name>
+pimp pid-to-lid  <PID>
+pimp peid-to-lid <PEID> [max_nat=256]
+pimp fid-to-lid  <FID> [max_nat=256]
+pimp eval-eid    <N> [max_steps=20000] [--json]
+pimp census-eid  <START> <COUNT> [max_steps=5000] [--json]
+pimp census-fid  <START> <COUNT> [max_steps=5000] [--json]
+pimp census-peid <START> <COUNT> [max_steps=5000] [--json]
+pimp run         <script.xd> [--ids] [--stats] [--no-limb] [--json]
+```

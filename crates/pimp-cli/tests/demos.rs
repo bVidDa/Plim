@@ -72,11 +72,17 @@ fn demo_0_prelude_and_arithmetic_hybrid() {
         hybrid.outputs[1].stats.limb_steps > 0,
         "$compose($inc, $sub(100), 37) should perform Limb erasure steps"
     );
-    // First-order $poly(7, 5) hits the pre-compiled Tier-0B FastBlindPlan directly (1 Blind call!).
-    assert!(
-        hybrid.outputs[3].stats.fused_blind_hit && hybrid.outputs[3].stats.blind_calls == 1,
-        "$poly(7, 5) should execute via pre-fused FastBlindPlan in 1 Blind call"
-    );
+    // Every eval in arithmetic_hybrid.xd now executes via a fused FastBlindPlan in 1 Blind call.
+    for (idx, out) in hybrid.outputs.iter().enumerate() {
+        assert!(
+            out.stats.fused_blind_hit,
+            "arithmetic_hybrid.xd eval[{idx}] should hit FastBlindPlan (fused_blind_hit == true)"
+        );
+        assert_eq!(
+            out.stats.blind_calls, 1,
+            "arithmetic_hybrid.xd eval[{idx}] should invoke Blind exactly once"
+        );
+    }
 }
 
 #[test]
@@ -232,4 +238,34 @@ fn demo_4_eid_lid_interop_and_hyper_tower() {
         let roundtrip = lid_to_eid(&lid, 0).expect("LID should convert back to EID");
         assert_eq!(roundtrip, eid, "EID {raw_eid} failed EID -> LID -> EID roundtrip");
     }
+}
+
+#[test]
+fn demo_5_unified_loops_and_gcd() {
+    let report = run_script_file(&example_path("loops_and_gcd.xd"), RunOptions::default())
+        .expect("loops_and_gcd.xd should run cleanly");
+    assert_eq!(report.outputs.len(), 7);
+
+    // Idiom 1: bounded `for (n)` with auto-canonical Blind register permutation.
+    assert_nat(&report.outputs[0], "55");
+    assert_nat(&report.outputs[1], "354224848179261915075");
+
+    // Idiom 2: conditional `for (1) while (cond)`.
+    assert_tuple(&report.outputs[2], &["20", "10"]);
+    assert_tuple(&report.outputs[3], &["10", "20"]);
+
+    // Idiom 3: bounded + guarded `for (limit) while (x)` — stops at first pass t = 14 where x = 0.
+    assert_tuple(&report.outputs[4], &["14", "0", "0", "1", "0"]);
+    assert_eq!(report.outputs[4].stats.blind_calls, 1);
+    assert_eq!(report.outputs[4].stats.blind_tn_calls, 1);
+    assert_eq!(
+        report.outputs[4].stats.total_logical_steps,
+        BigUint::from(14u64)
+    );
+
+    // Idiom 4: unbounded `while (b)` Euclidean GCD via Blind `$divmod`.
+    assert_nat(&report.outputs[5], "6");
+    assert_eq!(report.outputs[5].stats.blind_calls, 3);
+    assert_nat(&report.outputs[6], "21");
+    assert_eq!(report.outputs[6].stats.blind_calls, 3);
 }
