@@ -6,6 +6,9 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+blind-bigint.workspace = true
+blind-codec.workspace = true
+blind-ir.workspace = true
 num-bigint.workspace = true
 pimp-codec.workspace = true
 pimp-eval.workspace = true

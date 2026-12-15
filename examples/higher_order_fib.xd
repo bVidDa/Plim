@@ -1,0 +1,32 @@
+# Pimp v0.0.4 — Higher-Order Combinator Erasure + Accelerated Blind Fibonacci
+#
+# Combines a Blind D0 Fibonacci step machine ($fib, W = 3, canonical PID = 1983725)
+# with pure Church higher-order combinators ($twice, $mul).
+#
+# Canonical register order of $fib (by first appearance in the TIPL tree):
+#   r0 = a, r1 = c (scratch), r2 = b
+# One step maps (a, 0, b) -> (b, 0, a + b), so initial state (F_0, 0, F_1) is
+# $tuple(0, 0, 1).
+
+program $fib(a, b, c) {
+    0=[a, b, c]
+    (a||c)
+    (b||a, c)
+    (c||b)
+}
+
+# Pure Pimp higher-order combinators (zero arithmetic operators):
+function $twice(f, x) = f(f(x))
+function $mul(a, b, f) = a(b(f))
+function $fst3(a, c, b) = a
+
+# T = 10 steps -> canonical tuple (F_10, 0, F_11) = (55, 0, 89), and F_10 = 55:
+eval 10($step_of($fib), $tuple(0, 0, 1))
+eval 10($step_of($fib), $tuple(0, 0, 1))($fst3)
+
+# T = 16,000 steps = $mul(1000, 4) applied to $twice($twice($step_of($fib))):
+# Higher-order $mul and $twice erase into 1 single accelerated Blind::Pool call!
+# Result: (F_16000, 0, F_16001)
+#   F_16000: 11,107 bits / 3,344 digits (283634462237...476179458875)
+#   F_16001: 11,108 bits / 3,344 digits (458930200280...931860393501)
+eval $mul(1000, 4)($twice($twice($step_of($fib))), $tuple(0, 0, 1))

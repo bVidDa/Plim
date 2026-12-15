@@ -2,6 +2,7 @@
 //!
 //! Zero floating-point arithmetic (`0` floats). `wasm32`-clean.
 
+pub mod blind_bridge;
 pub mod census;
 pub mod dag;
 pub mod eval;
@@ -9,6 +10,11 @@ pub mod limb_bridge;
 pub mod sym_nat;
 pub mod term;
 
+pub use blind_bridge::{
+    bterm_as_nat, bterm_to_expr, eval_bridged_expr, eval_bridged_func,
+    eval_bridged_func_with_runtime, eval_bridged_with_runtime, eval_bterm_with_runtime, BTerm,
+    BlindRuntime, BlindStats,
+};
 pub use census::{census_eids, census_eids_with, census_fids, census_peids, CensusReport, EquivClass};
 pub use dag::{DagEngine, DagId, DagInfo, DagNode, DagResult, DagStatus};
 pub use eval::{

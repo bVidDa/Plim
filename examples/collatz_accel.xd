@@ -1,0 +1,58 @@
+# Pimp v0.0.4 — Trillion-Step (T = 10^12) Accelerated Blind L0 Machines
+#
+# Demonstrates single-call Blind::Pool T = 10^12 acceleration through Pimp's
+# CPS stepper bridge ($step_of + $tuple) on:
+#   1. A guarded L0 counter machine ($counter, canonical PID = 16669).
+#   2. The verified minimal 46-bit L0 Halting@1 Collatz machine ($collatz,
+#      L0 PID = 47314606142421, canonical PID = 128899605504085).
+#   3. The verified global-minimum 43-bit L0 cycling Collatz machine ($collatz_cyc,
+#      L0 PID = 4472141144661, canonical PID = 12116959328725).
+
+# 1. Guarded L0 counter (canonical register order: r0=tick, r1=g, r2=acc, r3=tmp):
+#    When g > 0, each tick transfers tick -> acc, tmp and restores tmp -> tick,
+#    giving closed-form (1, 1, acc, 0) --T--> (1, 1, acc + T, 0).
+#    When g = 0, the state is frozen for all T ticks.
+program $counter(tick, g, acc, tmp) {
+    0=[tick, g, acc, tmp]
+    (tick|g|acc, tmp)
+    (tmp|g|tick)
+}
+
+# 2. Minimal 46-bit L0 Halting@1 Terras Collatz (5 ops, 5 vars, 3 guards):
+#    Canonical register order: r0=y, r1=u, r2=x, r3=p, r4=z.
+#    Initial state for Collatz(n): $tuple(0, 1, n, 0, 0).
+#    From n = 27: traverses all 70 Terras steps (peak 4616) and halts at
+#    pass 10,250 on the exact fixed point (0, 1, 0, 0, 1).
+program $collatz(y, u, x, p, z) {
+    0=[y, u, x, p, z]
+    (y|u|x)
+    (x, p||u)
+    (y|p|x, z)
+    (z|u, x|y)
+    (u, x||y, p)
+}
+
+# 3. Global-minimum 43-bit L0 cycling Terras Collatz (5 ops, 5 vars, 2 guards):
+#    Canonical register order: r0=y, r1=u, r2=x, r3=p, r4=z.
+#    Initial state for Collatz(n): $tuple(0, 1, n, 0, 0).
+#    From n = 27: enters the 1 <-> 2 Terras cycle; at T = 10^12 lands on
+#    (1, 0, 1, 1, 0) where N = x + 2(y + z) - p = 2.
+program $collatz_cyc(y, u, x, p, z) {
+    0=[y, u, x, p, z]
+    (y|u|x)
+    (x, p||u)
+    (y|p|x, z)
+    (u, x||y, p)
+    (z||y)
+}
+
+function $get_acc(tick, g, acc, tmp) = acc
+
+# Guarded counter at T = 10^12 (guard open -> acc = 10^12; guard closed -> acc = 0):
+eval 1000000000000($step_of($counter), $tuple(1, 1, 0, 0))             # (1, 1, 1000000000000, 0)
+eval 1000000000000($step_of($counter), $tuple(1, 1, 0, 0))($get_acc)   # 1000000000000
+eval 1000000000000($step_of($counter), $tuple(1, 0, 0, 0))             # (1, 0, 0, 0)
+
+# Collatz n = 27 at T = 10^12:
+eval 1000000000000($step_of($collatz), $tuple(0, 1, 27, 0, 0))         # (0, 1, 0, 0, 1) [halted fixed point]
+eval 1000000000000($step_of($collatz_cyc), $tuple(0, 1, 27, 0, 0))     # (1, 0, 1, 1, 0) [1 <-> 2 cycle]
