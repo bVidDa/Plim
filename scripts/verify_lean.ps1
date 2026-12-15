@@ -2,9 +2,9 @@
 .SYNOPSIS
   Verifies all Pimp Lean 4 proof modules using the pinned local Lean 4.36.0 toolchain.
 .DESCRIPTION
-  Compiles Pimp.Gamma, Pimp.Eid, Pimp.Fid, Pimp.Peid, and Pimp.Format in dependency order,
-  checks exit codes, verifies zero `sorryAx` and zero custom/compiler axioms in `#print axioms`
-  output, and reports total compile time.
+  Compiles Pimp.Gamma, Pimp.Eid, Pimp.Fid, Pimp.Peid, Pimp.Format, Pimp.Semantics, and Pimp.Audit
+  in dependency order, checks exit codes, verifies zero `sorryAx` and zero custom/compiler axioms
+  in `#print axioms` output, and reports total compile time.
 #>
 
 [CmdletBinding()]
@@ -34,11 +34,14 @@ $Modules = @(
     "Eid",
     "Fid",
     "Peid",
-    "Format"
+    "Format",
+    "Semantics",
+    "Audit"
 )
 
 $Stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
-$FormatOutput = @()
+$AuditOutput = @()
+$AllOutput = @()
 
 Write-Host "Using Lean: $LeanExe"
 & $LeanExe --version
@@ -57,8 +60,11 @@ foreach ($Mod in $Modules) {
     $ExitCode = $LASTEXITCODE
     $ModTimer.Stop()
 
-    if ($Mod -eq "Format") {
-        $FormatOutput = @($Output | ForEach-Object { $_.ToString() })
+    $Lines = @($Output | ForEach-Object { $_.ToString() })
+    $AllOutput += $Lines
+
+    if ($Mod -eq "Audit") {
+        $AuditOutput = $Lines
     }
 
     if ($Output) {
@@ -75,10 +81,16 @@ foreach ($Mod in $Modules) {
 
 $Stopwatch.Stop()
 
-# Verify zero sorryAx and only standard Lean axioms in #print axioms output
-$AxiomLines = @($FormatOutput | Where-Object { $_ -match "^'.+' depends on axioms:" -or $_ -match "^'.+' does not depend on any axioms$" })
+# Verify zero sorry warnings anywhere and only core Lean axioms in Pimp.Audit #print axioms output
+$SorryWarnings = @($AllOutput | Where-Object { $_ -match "declaration uses 'sorry'" -or $_ -match "\bsorryAx\b" })
+if ($SorryWarnings.Count -gt 0) {
+    Write-Error ("Found sorry / sorryAx in Lean output:`n" + ($SorryWarnings -join "`n"))
+    exit 1
+}
+
+$AxiomLines = @($AuditOutput | Where-Object { $_ -match "^'.+' depends on axioms:" -or $_ -match "^'.+' does not depend on any axioms$" })
 if ($AxiomLines.Count -eq 0) {
-    Write-Error "No '#print axioms' output detected from Pimp.Format."
+    Write-Error "No '#print axioms' output detected from Pimp.Audit."
     exit 1
 }
 

@@ -109,6 +109,9 @@ impl Term {
     /// Shift free De Bruijn indices `>= cutoff` by `delta` (signed).
     #[must_use]
     pub fn shift(&self, delta: i32, cutoff: u32) -> Self {
+        if delta == 0 {
+            return self.clone();
+        }
         match self {
             Self::Nat(c) => Self::Nat(c.clone()),
             Self::AddK(k) => Self::AddK(k.clone()),

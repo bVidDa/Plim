@@ -3,14 +3,23 @@
 //! Zero floating-point arithmetic (`0` floats). `wasm32`-clean.
 
 pub mod census;
+pub mod dag;
 pub mod eval;
+pub mod limb_bridge;
+pub mod sym_nat;
 pub mod term;
 
-pub use census::{census_eids, census_fids, CensusReport};
+pub use census::{census_eids, census_eids_with, census_fids, census_peids, CensusReport, EquivClass};
+pub use dag::{DagEngine, DagId, DagInfo, DagNode, DagResult, DagStatus};
 pub use eval::{
     eval_as_nat, eval_eid, eval_expr, eval_func, normal_form_eid, normalize, EvalBudget,
     EvalResult, EvalStatus,
 };
+pub use limb_bridge::{
+    eval_closed_symbolic_with_limb, eval_lid_symbolic, partial_eval_dag_with_limb,
+    partial_eval_with_limb, PartialEvalStats, SymbolicTowerResult,
+};
+pub use sym_nat::{SymExpr, SymNat, SymOp};
 pub use term::Term;
 
 #[cfg(test)]
