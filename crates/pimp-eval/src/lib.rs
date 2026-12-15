@@ -3,6 +3,7 @@
 //! Zero floating-point arithmetic (`0` floats). `wasm32`-clean.
 
 pub mod blind_bridge;
+pub mod blind_fuse;
 pub mod census;
 pub mod dag;
 pub mod eval;
@@ -12,9 +13,15 @@ pub mod sym_nat;
 pub mod term;
 
 pub use blind_bridge::{
-    bterm_as_nat, bterm_to_expr, eval_bridged_expr, eval_bridged_func,
-    eval_bridged_func_with_runtime, eval_bridged_with_runtime, eval_bterm_with_runtime, BTerm,
-    BlindRuntime, BlindStats,
+    bterm_as_nat, bterm_as_nat_with_pool, bterm_to_expr, default_pool, eval_bridged_expr,
+    eval_bridged_func, eval_bridged_func_with_pool, eval_bridged_func_with_runtime,
+    eval_bridged_with_pool, eval_bridged_with_runtime, eval_bterm_status_with_runtime,
+    eval_bterm_with_pool, eval_bterm_with_runtime, BTerm, BlindRuntime, BlindStats,
+    BorrowedBlindRuntime,
+};
+pub use blind_fuse::{
+    compile_plan_to_pid, eval_fast_plan, region_to_nodes, try_fuse_expr_to_plan,
+    try_fuse_func_to_plan, FastBlindPlan, StepSpec,
 };
 pub use census::{census_eids, census_eids_with, census_fids, census_peids, CensusReport, EquivClass};
 pub use dag::{DagEngine, DagId, DagInfo, DagNode, DagResult, DagStatus};
@@ -23,9 +30,10 @@ pub use eval::{
     EvalResult, EvalStatus,
 };
 pub use limb_bridge::{
-    eval_closed_symbolic_with_engine, eval_closed_symbolic_with_limb, eval_lid_symbolic,
-    has_beta_redex, partial_eval_dag_with_engine, partial_eval_dag_with_limb,
-    partial_eval_with_engine, partial_eval_with_limb, PartialEvalStats, SymbolicTowerResult,
+    curry_y_expr, eval_closed_symbolic_with_engine, eval_closed_symbolic_with_limb,
+    eval_lid_symbolic, has_beta_redex, is_curry_y_at, partial_eval_dag_with_engine,
+    partial_eval_dag_with_limb, partial_eval_with_engine, partial_eval_with_limb,
+    PartialEvalStats, SymbolicTowerResult,
 };
 pub use session::{EvalSession, SessionEvalResult};
 pub use sym_nat::{SymExpr, SymNat, SymOp};

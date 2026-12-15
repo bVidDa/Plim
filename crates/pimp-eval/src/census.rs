@@ -85,6 +85,7 @@ impl ChunkAcc {
             EvalStatus::StepLimit => self.step_limits += 1,
             EvalStatus::NodeLimit => self.node_limits += 1,
             EvalStatus::ExpandLimit => self.expand_limits += 1,
+            EvalStatus::NonTerminating => self.cycles += 1,
             EvalStatus::NormalForm => {}
         }
     }
