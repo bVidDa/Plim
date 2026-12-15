@@ -1,0 +1,44 @@
+# Pimp v0.1 — Pure Functional Prelude (Zero Arithmetic Operators!)
+#
+# All numbers behave as pure-beta Church numerals stored natively as BigUint.
+# Every function below is automatically curried and compiles into a single
+# canonical FID (and EID when single-output).
+
+function $id(x) = x
+function $const(x, y) = x
+function $compose(f, g, x) = f(g(x))
+function $twice(f, x) = f(f(x))
+
+# Pure Church arithmetic without any built-in +, *, ^ operators:
+function $succ(n, f, x) = f(n(f, x))
+
+function $add(a, b, f, x) {
+    r = b(f, x)
+    return a(f, r)
+}
+
+function $mul(a, b, f) = a(b(f))
+
+function $pow(base, exp) = exp(base)
+
+# Multi-assignment, multi-output function reusing $add and $mul:
+function $square_and_inc(x) {
+    s = $mul(x, x)
+    p = $add(s, 1)
+    return s, p
+}
+
+function $linear_pair(x, y) {
+    a = $add(x, 1)
+    b = $mul(a, y)
+    return a, b
+}
+
+# Exact arbitrary-precision evaluations (zero floats, zero expansion blowup):
+eval $succ(41)
+eval $add(1000000000000000000000000000000, 2345678901234567890123456789012)
+eval $mul(12345678901234567890, 98765432109876543210)
+eval $pow(2, 64)
+eval $square_and_inc(12)
+eval $linear_pair(6, 7)
+eval $linear_pair(6, 7).1

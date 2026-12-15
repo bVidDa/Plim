@@ -1,0 +1,109 @@
+<#
+.SYNOPSIS
+  Verifies all Pimp Lean 4 proof modules using the pinned local Lean 4.36.0 toolchain.
+.DESCRIPTION
+  Compiles Pimp.Gamma, Pimp.Eid, Pimp.Fid, Pimp.Peid, and Pimp.Format in dependency order,
+  checks exit codes, verifies zero `sorryAx` and zero custom/compiler axioms in `#print axioms`
+  output, and reports total compile time.
+#>
+
+[CmdletBinding()]
+param()
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = "Stop"
+
+$LeanExe = "C:\Users\bvidd\.elan\toolchains\leanprover--lean4---v4.36.0\bin\lean.exe"
+if (-not (Test-Path -LiteralPath $LeanExe)) {
+    Write-Error "Pinned Lean 4.36.0 binary not found at: $LeanExe"
+    exit 1
+}
+
+$RepoRoot = Split-Path -Parent $PSScriptRoot
+$LeanRoot = Join-Path $RepoRoot "lean"
+$BuildRoot = Join-Path $LeanRoot "build"
+$PimpBuildDir = Join-Path $BuildRoot "Pimp"
+
+New-Item -ItemType Directory -Force -Path $PimpBuildDir | Out-Null
+
+# Ensure Lean finds compiled .olean modules in lean/build
+$env:LEAN_PATH = $BuildRoot
+
+$Modules = @(
+    "Gamma",
+    "Eid",
+    "Fid",
+    "Peid",
+    "Format"
+)
+
+$Stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+$FormatOutput = @()
+
+Write-Host "Using Lean: $LeanExe"
+& $LeanExe --version
+if ($LASTEXITCODE -ne 0) {
+    Write-Error "Failed to query Lean version (exit $LASTEXITCODE)."
+    exit $LASTEXITCODE
+}
+
+foreach ($Mod in $Modules) {
+    $SrcFile = Join-Path $LeanRoot "Pimp\$Mod.lean"
+    $OutFile = Join-Path $PimpBuildDir "$Mod.olean"
+    $ModTimer = [System.Diagnostics.Stopwatch]::StartNew()
+
+    Write-Host "Compiling Pimp.$Mod ..."
+    $Output = & $LeanExe -R $LeanRoot -o $OutFile $SrcFile 2>&1
+    $ExitCode = $LASTEXITCODE
+    $ModTimer.Stop()
+
+    if ($Mod -eq "Format") {
+        $FormatOutput = @($Output | ForEach-Object { $_.ToString() })
+    }
+
+    if ($Output) {
+        $Output | ForEach-Object { Write-Host $_ }
+    }
+
+    if ($ExitCode -ne 0) {
+        Write-Error "Lean compilation failed for Pimp.$Mod (exit $ExitCode)."
+        exit $ExitCode
+    }
+
+    Write-Host ("  OK Pimp.{0} ({1:F2}s)" -f $Mod, $ModTimer.Elapsed.TotalSeconds)
+}
+
+$Stopwatch.Stop()
+
+# Verify zero sorryAx and only standard Lean axioms in #print axioms output
+$AxiomLines = @($FormatOutput | Where-Object { $_ -match "^'.+' depends on axioms:" -or $_ -match "^'.+' does not depend on any axioms$" })
+if ($AxiomLines.Count -eq 0) {
+    Write-Error "No '#print axioms' output detected from Pimp.Format."
+    exit 1
+}
+
+$AllowedAxioms = @("propext", "Quot.sound", "Classical.choice")
+$Violations = @()
+
+foreach ($Line in $AxiomLines) {
+    if ($Line -match "sorryAx") {
+        $Violations += "Found sorryAx: $Line"
+    } elseif ($Line -match "^'.+' depends on axioms:\s*\[(.+)\]\s*$") {
+        $Used = $Matches[1].Split(",") | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne "" }
+        foreach ($Ax in $Used) {
+            if ($AllowedAxioms -notcontains $Ax) {
+                $Violations += "Disallowed axiom '$Ax' in: $Line"
+            }
+        }
+    }
+}
+
+if ($Violations.Count -gt 0) {
+    Write-Error ("Axiom verification failed:`n" + ($Violations -join "`n"))
+    exit 1
+}
+
+Write-Host ""
+Write-Host ("ALL {0} LEAN MODULES & {1} THEOREM AXIOM CHECKS PASSED (zero sorryAx, zero custom axioms) in {2:F2}s." -f `
+    $Modules.Count, $AxiomLines.Count, $Stopwatch.Elapsed.TotalSeconds)
+exit 0

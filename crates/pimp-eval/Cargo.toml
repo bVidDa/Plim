@@ -1,0 +1,11 @@
+[package]
+name = "pimp-eval"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+num-bigint.workspace = true
+num-traits.workspace = true
+pimp-codec.workspace = true

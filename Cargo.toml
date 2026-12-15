@@ -1,0 +1,27 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/pimp-codec",
+    "crates/pimp-eval",
+    "crates/pimp-xd",
+    "crates/pimp-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+num-bigint = "0.4"
+num-integer = "0.1"
+num-traits = "0.2"
+pimp-codec = { path = "crates/pimp-codec" }
+pimp-eval = { path = "crates/pimp-eval" }
+pimp-xd = { path = "crates/pimp-xd" }
+limb-codec = { path = "../Limb/crates/limb-codec" }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

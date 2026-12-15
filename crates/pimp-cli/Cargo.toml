@@ -1,0 +1,16 @@
+[package]
+name = "pimp-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "pimp"
+path = "src/main.rs"
+
+[dependencies]
+num-bigint.workspace = true
+pimp-codec.workspace = true
+pimp-eval.workspace = true
+pimp-xd.workspace = true

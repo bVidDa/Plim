@@ -1,0 +1,12 @@
+[package]
+name = "pimp-codec"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+limb-codec.workspace = true
+num-bigint.workspace = true
+num-integer.workspace = true
+num-traits.workspace = true
