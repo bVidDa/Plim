@@ -8,6 +8,7 @@ publish.workspace = true
 [dependencies]
 blind-bigint.workspace = true
 blind-codec.workspace = true
+blind-core.workspace = true
 blind-ir.workspace = true
 num-bigint.workspace = true
 pimp-codec.workspace = true

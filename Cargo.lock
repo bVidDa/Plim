@@ -205,6 +205,7 @@ version = "0.1.0"
 dependencies = [
  "blind-bigint",
  "blind-codec",
+ "blind-core",
  "blind-ir",
  "num-bigint",
  "pimp-codec",

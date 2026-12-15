@@ -63,7 +63,7 @@ fn demo_0_prelude_and_arithmetic_hybrid() {
     assert_tuple(&hybrid.outputs[4], &["9", "3"]);
     assert_nat(&hybrid.outputs[5], "2");
 
-    // Higher-order $twice, $compose, and $poly calls must engage Limb partial evaluation.
+    // Higher-order $twice and $compose engage Limb partial evaluation and fuse to 1 Blind call.
     assert!(
         hybrid.outputs[0].stats.limb_steps > 0,
         "$twice($inc, 40) should perform Limb erasure steps"
@@ -72,9 +72,10 @@ fn demo_0_prelude_and_arithmetic_hybrid() {
         hybrid.outputs[1].stats.limb_steps > 0,
         "$compose($inc, $sub(100), 37) should perform Limb erasure steps"
     );
+    // First-order $poly(7, 5) hits the pre-compiled Tier-0B FastBlindPlan directly (1 Blind call!).
     assert!(
-        hybrid.outputs[3].stats.limb_steps > 0,
-        "$poly(7, 5) should perform Limb erasure steps"
+        hybrid.outputs[3].stats.fused_blind_hit && hybrid.outputs[3].stats.blind_calls == 1,
+        "$poly(7, 5) should execute via pre-fused FastBlindPlan in 1 Blind call"
     );
 }
 

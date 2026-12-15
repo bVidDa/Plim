@@ -22,6 +22,29 @@ pub enum SurfaceExpr {
         target: Box<SurfaceExpr>,
         index: usize,
     },
+    /// First-class pure functional `loop(...) for/while { ... return ... }` expression.
+    Loop(Box<LoopExpr>),
+}
+
+/// Iteration / termination clause for a [`LoopExpr`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LoopClause {
+    For(Box<SurfaceExpr>),
+    While(Box<SurfaceExpr>),
+    ForWhile {
+        count: Box<SurfaceExpr>,
+        cond: Box<SurfaceExpr>,
+    },
+}
+
+/// Pure functional loop expression lowering to exact `peid-v1`/`pfid-v1` terms.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoopExpr {
+    pub inits: Vec<SurfaceExpr>,
+    pub clause: LoopClause,
+    pub assigns: Vec<AssignStmt>,
+    pub returns: Vec<SurfaceExpr>,
+    pub line: usize,
 }
 
 /// A sequential local binding inside a `function` block.

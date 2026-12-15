@@ -21,7 +21,7 @@ pub use parser::parse_script;
 pub use runtime::run_script_file;
 pub use runtime::{
     run_script, run_script_with_options, DualEngineStats, EvalOutput, EvaluatedValue, RunOptions,
-    RunReport, SymbolKind, SymbolSummary,
+    RunReport, SymbolKind, SymbolSummary, XdSession,
 };
 
 #[cfg(test)]
@@ -176,8 +176,168 @@ eval $mul(100, 4)($twice($twice($step_of($fib))), $tuple(0, 1, 0))
         assert_eq!(out.values[1].nat_value, Some(fib_exact(1599)));
         assert_eq!(out.values[2].nat_value, Some(BigUint::from(0u32)));
         assert!(out.stats.limb_steps > 0);
+        assert!(out.stats.fused_blind_hit);
         assert_eq!(out.stats.blind_calls, 1);
         assert_eq!(out.stats.blind_tn_calls, 1);
         assert_eq!(out.stats.total_logical_steps, BigUint::from(1600u32));
+    }
+
+    #[test]
+    fn xd_session_three_tier_dispatch_and_compile_to_pid() {
+        let defs = parse_script(
+            r#"
+program $add(x, y) {
+    0=[r]
+    (x||r)
+    (y||r)
+}
+program $mul(x, y) {
+    0=[r]
+    [x (y||r, t) (t||y)]
+}
+program $divmod(n, d) {
+    0=[q, rem]
+    1=[one, go]
+    (n||rem, t)
+    [t|go
+        (rem, d||u)
+        (one||ok, one_bak)
+        (one_bak||one)
+        (ok|d|trash)
+        (u|d|rem, d_add)
+        (u||d)
+        (d_add||d)
+        (go||trash)
+        (ok||go, q)
+    ]
+}
+
+function $twice(f, x) = f(f(x))
+function $poly(x, y) = $add($mul(x, x), y)
+function $qr_plus_one(a, b) {
+    q, r = $divmod(a, b)
+    return $add(q, 1), r
+}
+function $omega() = (x => x(x))(x => x(x))
+"#,
+        )
+        .unwrap();
+
+        let mut session = XdSession::default();
+        let opts = RunOptions::default();
+        let (syms, outs) = session.exec_script(&defs, opts).unwrap();
+        assert_eq!(syms.len(), 7);
+        assert!(outs.is_empty());
+
+        // Pre-compiled FastBlindPlans cached for fusible functions, absent for pure/HO functions.
+        assert!(session.fast_plans.contains_key("$poly"));
+        assert!(session.fast_plans.contains_key("$qr_plus_one"));
+        assert!(!session.fast_plans.contains_key("$twice"));
+
+        // compile_function_to_pid: direct for $program, lazy for fused $function, None for HO/pure.
+        assert_eq!(
+            session.compile_function_to_pid("$add").unwrap(),
+            Some(session.env.blind_progs["$add"].pid.clone())
+        );
+        assert!(session.compile_function_to_pid("$poly").unwrap().is_some());
+        assert!(session.compile_function_to_pid("$qr_plus_one").unwrap().is_some());
+        assert_eq!(session.compile_function_to_pid("$twice").unwrap(), None);
+
+        // Reuse the same warm XdSession for multi-tier evaluations.
+        let evals = parse_script(
+            r#"
+eval $omega()
+eval $poly(7, 5)
+eval $qr_plus_one(43, 5)
+eval $divmod(43, 5)
+eval $add($mul(7, 7), 5)
+eval $twice(v => $add(v, 1), 40)
+"#,
+        )
+        .unwrap();
+        let (_, res) = session.exec_script(&evals, opts).unwrap();
+        assert_eq!(res.len(), 6);
+
+        // Tier 0A: pure cycle caught in O(1) with NonTerminating, zero Blind calls.
+        assert_eq!(res[0].values[0].status, pimp_eval::EvalStatus::NonTerminating);
+        assert_eq!(res[0].stats.blind_calls, 0);
+        assert!(!res[0].stats.fused_blind_hit);
+
+        // Tier 0B: direct call to cached FastBlindPlan ($poly, $qr_plus_one, $divmod).
+        assert_eq!(res[1].values[0].nat_value, Some(BigUint::from(54u32)));
+        assert!(res[1].stats.fused_blind_hit && res[1].stats.blind_calls == 1);
+
+        assert_eq!(res[2].values.len(), 2);
+        assert_eq!(res[2].values[0].nat_value, Some(BigUint::from(9u32)));
+        assert_eq!(res[2].values[1].nat_value, Some(BigUint::from(3u32)));
+        assert!(res[2].stats.fused_blind_hit && res[2].stats.blind_calls == 1);
+
+        assert_eq!(res[3].values.len(), 2);
+        assert_eq!(res[3].values[0].nat_value, Some(BigUint::from(8u32)));
+        assert_eq!(res[3].values[1].nat_value, Some(BigUint::from(3u32)));
+        assert!(res[3].stats.fused_blind_hit && res[3].stats.blind_calls == 1);
+
+        // Tier 1: closed bridged expression fused into 1 Pool::evaluate call.
+        assert_eq!(res[4].values[0].nat_value, Some(BigUint::from(54u32)));
+        assert!(res[4].stats.fused_blind_hit && res[4].stats.blind_calls == 1);
+
+        // Tier 1: higher-order combinator erased by warm Limb + fused into 1 Pool::evaluate call.
+        assert_eq!(res[5].values[0].nat_value, Some(BigUint::from(42u32)));
+        assert!(res[5].stats.fused_blind_hit && res[5].stats.blind_calls == 1);
+    }
+
+    #[test]
+    fn xd_session_tier2_while_loop_gcd_and_non_terminating_status() {
+        let src = r#"
+program $divmod(n, d) {
+    0=[q, rem]
+    1=[one, go]
+    (n||rem, t)
+    [t|go
+        (rem, d||u)
+        (one||ok, one_bak)
+        (one_bak||one)
+        (ok|d|trash)
+        (u|d|rem, d_add)
+        (u||d)
+        (d_add||d)
+        (go||trash)
+        (ok||go, q)
+    ]
+}
+program $countdown(c, one, tmp, done) {
+    0=[c, one, tmp, done]
+    (c, one||tmp)
+    (tmp||one)
+    (one||tmp)
+    (tmp||one, done)
+}
+
+function $gcd(x, y) {
+    a, b = loop(x, y) while (b) {
+        q, r = $divmod(a, b)
+        return b, r
+    }
+    return a
+}
+
+function $never_halts(n) {
+    c, one, tmp, done = loop(n, 1, 0, 0) while (one) {
+        c1, one1, tmp1, done1 = $countdown(c, one, tmp, done)
+        return c1, one1, tmp1, done1
+    }
+    return done
+}
+
+eval $gcd(48, 18)
+eval $never_halts(500000000000)
+"#;
+        let script = parse_script(src).unwrap();
+        let report = run_script(&script, EvalBudget::default()).unwrap();
+        assert_eq!(report.outputs.len(), 2);
+        assert_eq!(report.outputs[0].values[0].status, pimp_eval::EvalStatus::NormalForm);
+        assert_eq!(report.outputs[0].values[0].nat_value, Some(BigUint::from(6u32)));
+        assert_eq!(report.outputs[1].values[0].status, pimp_eval::EvalStatus::NonTerminating);
+        assert_eq!(report.outputs[1].values[0].nat_value, None);
     }
 }

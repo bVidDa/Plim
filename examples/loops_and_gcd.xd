@@ -1,0 +1,100 @@
+# Pimp v0.2.0 — Unified `loop` Control Flow, Auto-Canonical Blind Permutation & Euclidean GCD
+#
+# Demonstrates all four unified `loop` idioms with strict JS-like call syntax,
+# zero arithmetic operators, zero floats, and seamless Blind TIPL integration:
+#   1. Bounded `for (n)`                 — $fib_loop(n) with auto-canonical register permutation
+#   2. Conditional `for (1) while (c)`   — $swap_if(cond, a, b)
+#   3. Bounded + guarded `for ... while` — $collatz_until_halt(n, limit) to T = 10^12
+#   4. Unbounded `while (b)`             — $gcd(a, b) via Blind $divmod(a, b)
+
+# 1. Blind D0 Fibonacci step machine (W = 3, canonical order: r0=a, r1=c, r2=b):
+#    Natural parameter order is (a, b, c); Pimp auto-permutes to canonical (a, c, b).
+program $fib(a, b, c) {
+    0=[a, b, c]
+    (a||c)
+    (b||a, c)
+    (c||b)
+}
+
+# 2. Blind exact floor division and remainder: $divmod(n, d) -> (q, r) for d >= 1
+program $divmod(n, d) {
+    0=[q, rem]
+    1=[one, go]
+    (n||rem, t)
+    [t|go
+        (rem, d||u)
+        (one||ok, one_bak)
+        (one_bak||one)
+        (ok|d|trash)
+        (u|d|rem, d_add)
+        (u||d)
+        (d_add||d)
+        (go||trash)
+        (ok||go, q)
+    ]
+}
+
+# 3. Minimal 46-bit L0 Halting@1 Terras Collatz (5 ops, 5 vars, 3 guards):
+#    Canonical register order: r0=y, r1=u, r2=x, r3=p, r4=z.
+#    From n = 27: halts at pass 10,250 on the exact fixed point (0, 1, 0, 0, 1).
+program $collatz(y, u, x, p, z) {
+    0=[y, u, x, p, z]
+    (y|u|x)
+    (x, p||u)
+    (y|p|x, z)
+    (z|u, x|y)
+    (u, x||y, p)
+}
+
+# 4. Guarded L0 counter (canonical register order: r0=tick, r1=g, r2=acc, r3=tmp):
+#    When g > 0, each tick increments acc; when g = 0, state remains frozen.
+program $counter(tick, g, acc, tmp) {
+    0=[tick, g, acc, tmp]
+    (tick|g|acc, tmp)
+    (tmp|g|tick)
+}
+
+# Idiom 1: Bounded `for (n)` (auto-canonical Blind register permutation):
+# User writes natural (a=0, b=1, c=0); compiler auto-permutes to Blind's (a, c, b).
+function $fib_loop(n) {
+    a, b, c = loop(0, 1, 0) for (n) {
+        a, b, c = $fib(a, b, c)
+        return a, b, c
+    }
+    return a
+}
+
+# Idiom 2: Conditional `if` (`for (1) while (cond)`):
+function $swap_if(cond, a, b) {
+    a, b = loop(a, b) for (1) while (cond) {
+        return b, a
+    }
+    return a, b
+}
+
+# Idiom 3: Bounded + Guarded `for (limit) while (x)` (Collatz 46b to T = 10^12):
+function $collatz_until_halt(n, limit) {
+    y, u, x, p, z = loop(0, 1, n, 0, 0) for (limit) while (x) {
+        y, u, x, p, z = $collatz(y, u, x, p, z)
+        return y, u, x, p, z
+    }
+    return y, u, x, p, z
+}
+
+# Idiom 4: Unbounded `while (b)` (Euclidean GCD via $divmod):
+function $gcd(a, b) {
+    a, b = loop(a, b) while (b) {
+        q, r = $divmod(a, b)
+        return b, r
+    }
+    return a
+}
+
+# Verified evaluations:
+eval $fib_loop(10)                             # 55
+eval $fib_loop(100)                            # 354224848179261915075
+eval $swap_if(1, 10, 20)                       # (20, 10)
+eval $swap_if(0, 10, 20)                       # (10, 20)
+eval $collatz_until_halt(27, 1000000000000)    # (0, 1, 0, 0, 1)
+eval $gcd(48, 18)                              # 6
+eval $gcd(1071, 462)                           # 21

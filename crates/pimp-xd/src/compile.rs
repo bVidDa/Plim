@@ -10,6 +10,9 @@ use pimp_codec::{lower_single_output, BridgedExpr, BridgedFunc, Expr, Func, Node
 use pimp_eval::Term;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+#[path = "loop_compile.rs"]
+mod loop_compile;
+
 /// Unified compiled symbol table for a `.xd` script (single `$`-namespace).
 #[derive(Clone, Debug, Default)]
 pub struct CompiledEnv {
@@ -127,27 +130,33 @@ fn collect_pids(expr: &SurfaceExpr, env: &CompiledEnv, out: &mut BTreeSet<BigUin
             }
             collect_pids(target, env, out);
         }
+        SurfaceExpr::Loop(lp) => loop_compile::collect_loop_pids(lp, env, out),
     }
 }
 
-fn collect_shareable_counts(expr: &SurfaceExpr, counts: &mut HashMap<String, usize>) {
+fn collect_shareable_counts(
+    expr: &SurfaceExpr, env: &CompiledEnv, in_deferred: bool, counts: &mut HashMap<String, usize>,
+) {
     match expr {
         SurfaceExpr::Nat(_) | SurfaceExpr::Local(_) => {}
-        SurfaceExpr::Global(name) => *counts.entry(name.clone()).or_insert(0) += 1,
-        SurfaceExpr::Lam { body, .. } => collect_shareable_counts(body, counts),
+        SurfaceExpr::Global(name) => {
+            if !in_deferred || !loop_compile::is_unsafe_to_hoist_from_deferred(name, env) { *counts.entry(name.clone()).or_insert(0) += 1; }
+        }
+        SurfaceExpr::Lam { body, .. } => collect_shareable_counts(body, env, true, counts),
         SurfaceExpr::Call { callee, args } => {
             if let SurfaceExpr::Global(name) = callee.as_ref() {
                 if name == "$step_of" { return; }
-                if name == "$tuple" { for a in args { collect_shareable_counts(a, counts); } return; }
+                if name == "$tuple" { for a in args { collect_shareable_counts(a, env, in_deferred, counts); } return; }
             }
-            collect_shareable_counts(callee, counts);
-            for arg in args { collect_shareable_counts(arg, counts); }
+            collect_shareable_counts(callee, env, in_deferred, counts);
+            for arg in args { collect_shareable_counts(arg, env, in_deferred, counts); }
         }
         SurfaceExpr::Project { target, .. } => {
             if let Some((_, args)) = unwind_global_call(target) {
-                for arg in &args { collect_shareable_counts(arg, counts); }
-            } else { collect_shareable_counts(target, counts); }
+                for arg in &args { collect_shareable_counts(arg, env, in_deferred, counts); }
+            } else { collect_shareable_counts(target, env, in_deferred, counts); }
         }
+        SurfaceExpr::Loop(lp) => loop_compile::collect_loop_shareable_counts(lp, env, in_deferred, counts),
     }
 }
 
@@ -262,12 +271,16 @@ fn compile_surface(expr: &SurfaceExpr, locals: &[String], ctx: &CompileCtx<'_>) 
                 .ok_or_else(|| err(0, format!("failed to project '{head}'")))?;
             apply_args(ctx.embed(&proj_expr, &bf.pids, ctx.depth(locals))?, &args, locals, ctx)
         }
+        SurfaceExpr::Loop(lp) => Err(err(lp.line, "loop expression must be bound to an assignment LHS (e.g., x = loop(...))")),
     }
 }
 
 fn compile_destructure_rhs(
     stmt: &AssignStmt, locals: &[String], ctx: &CompileCtx<'_>,
 ) -> Result<(Term, usize, Vec<usize>), XdError> {
+    if let SurfaceExpr::Loop(lp) = &stmt.rhs {
+        return loop_compile::compile_loop_tuple(lp, &stmt.lhs, locals, ctx);
+    }
     if let Some((name, args)) = unwind_global_call(&stmt.rhs) {
         if let Some(prog) = ctx.env.blind_progs.get(&name) {
             if stmt.lhs.len() != prog.outputs.len() {
@@ -298,14 +311,9 @@ pub fn compile_func_def(def: &FuncDef, env: &CompiledEnv) -> Result<BridgedFunc,
     let (mut pid_set, mut counts) = (BTreeSet::new(), HashMap::new());
     for stmt in &def.assigns {
         collect_pids(&stmt.rhs, env, &mut pid_set);
-        let skip_head = stmt.lhs.len() >= 2 && unwind_global_call(&stmt.rhs).is_some_and(|(n, args)| {
-            let special = env.blind_progs.contains_key(&n) || env.funcs.get(&n).is_some_and(|f| f.func.returns.len() >= 2);
-            if special { for a in &args { collect_shareable_counts(a, &mut counts); } }
-            special
-        });
-        if !skip_head { collect_shareable_counts(&stmt.rhs, &mut counts); }
+        loop_compile::collect_assign_shareable_counts(stmt, env, false, &mut counts);
     }
-    for ret in &def.returns { collect_pids(ret, env, &mut pid_set); collect_shareable_counts(ret, &mut counts); }
+    for ret in &def.returns { collect_pids(ret, env, &mut pid_set); collect_shareable_counts(ret, env, false, &mut counts); }
 
     let pids: Vec<BigUint> = pid_set.into_iter().collect();
     if pids.first().is_some_and(|p| *p == BigUint::from(0u32)) { return Err(err(0, "Blind program PID must be >= 1")); }
@@ -332,7 +340,12 @@ pub fn compile_func_def(def: &FuncDef, env: &CompiledEnv) -> Result<BridgedFunc,
         if stmt.lhs.is_empty() { return Err(err(stmt.line, "assignment must bind at least one variable")); }
         let depth = ctx.depth(&locals);
         if stmt.lhs.len() == 1 {
-            let expr = compile_surface(&stmt.rhs, &locals, &ctx)?.to_expr(depth)
+            let term = if let SurfaceExpr::Loop(lp) = &stmt.rhs {
+                loop_compile::compile_loop_single(lp, &stmt.lhs[0], &locals, &ctx)?
+            } else {
+                compile_surface(&stmt.rhs, &locals, &ctx)?
+            };
+            let expr = term.to_expr(depth)
                 .ok_or_else(|| err(stmt.line, format!("failed to compile assignment '{}'", stmt.lhs[0])))?;
             compiled_assigns.push(expr);
             locals.push(stmt.lhs[0].clone());
