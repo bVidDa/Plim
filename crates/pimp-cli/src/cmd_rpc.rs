@@ -14,7 +14,7 @@ use pimp_codec::{
 use pimp_eval::{
     bterm_as_nat, bterm_as_nat_with_pool, bterm_to_expr, census_eids, census_fids, census_peids,
     eval_bridged_with_pool, eval_bterm_status_with_runtime, eval_lid_symbolic, golf_peid_with,
-    golf_pid_with, prove_blind_stop, prove_eid, prove_lid, BTerm, BlindRuntime, BlindStats,
+    golf_pid_with, prove_blind_stop, prove_eid_with, prove_lid_with, BTerm, BlindRuntime, BlindStats,
     BorrowedBlindRuntime, CensusReport, EvalBudget, EvalSession, EvalStatus, GolfConfig,
     GolfMetric,
 };
@@ -350,12 +350,13 @@ fn rpc_census(p: &JsonValue) -> Result<JsonValue, RpcErr> {
 fn rpc_prove(session: &mut RpcSession, p: &JsonValue) -> Result<JsonValue, RpcErr> {
     if has_key(p, "eid") {
         let (eid, deep) = (req_big(p, "eid")?, opt_bool(p, "deep", false)?);
-        let rep = prove_eid(&eid, deep).map_err(|e| RpcErr::internal(e.to_string()))?;
+        let rep = prove_eid_with(session.xd.eval.prover_mut(), &eid, deep).map_err(|e| RpcErr::internal(e.to_string()))?;
         return Ok(prove_report_json("eid", &eid.to_string(), &rep));
     }
     if has_key(p, "lid") {
         let (lid, deep) = (req_big(p, "lid")?, opt_bool(p, "deep", false)?);
-        return Ok(prove_report_json("lid", &lid.to_string(), &prove_lid(&lid, deep)));
+        let rep = prove_lid_with(session.xd.eval.prover_mut(), &lid, deep);
+        return Ok(prove_report_json("lid", &lid.to_string(), &rep));
     }
     if has_key(p, "pid") {
         let pid = req_big(p, "pid")?;

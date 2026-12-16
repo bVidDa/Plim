@@ -1,4 +1,4 @@
-//! End-to-end integration tests for `pimp-rpc-1` NDJSON stdio server and v0.2.0–v0.4.0 CLI commands.
+//! End-to-end integration tests for `pimp-rpc-1` NDJSON stdio server and v0.2.0–v0.4.1 CLI commands.
 
 #[allow(dead_code)]
 #[path = "../src/json.rs"]
@@ -363,7 +363,7 @@ fn rpc_v04_version_eval_lid_aliases_golf_and_internal_error() {
     let ver = resps[0].get("result").unwrap();
     assert_eq!(ver.get("project").and_then(JsonValue::as_str), Some("Pimp-PLIM"));
     assert_eq!(ver.get("repository").and_then(JsonValue::as_str), Some("Plim"));
-    assert_eq!(ver.get("crate_version").and_then(JsonValue::as_str), Some("0.4.0"));
+    assert_eq!(ver.get("crate_version").and_then(JsonValue::as_str), Some(env!("CARGO_PKG_VERSION")));
     let JsonValue::Array(fmts) = ver.get("formats").unwrap() else { panic!("formats") };
     assert_eq!(fmts.len(), 4);
 

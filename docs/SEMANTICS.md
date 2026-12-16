@@ -1,7 +1,7 @@
-# Operational Semantics & Unified `.xd` Surface Language (`Pimp-PLIM v0.4.0`)
+# Operational Semantics & Unified `.xd` Surface Language (`Pimp-PLIM v0.4.1`)
 
-- **Release Version:** `Pimp-PLIM v0.4.0` (GitHub / local repository: **`Plim`**, PyPI / `pip`: **`Pimp-PLIM`**; core `eid-v1` / `fid-v1` / `peid-v1` / `pfid-v1` codecs remain frozen at `v0.1.0` with zero breaking changes)
-- **Dual Execution & Proof Engines:** **Limb-TILC** (`WorldEnd/Limb`, `v0.8.0` / `v0.9.0`-ready — pure-$\beta$ partial evaluator, `Y`-safe optimizer, `limb-arith` affine shortcuts, symbolic tower analyzer, `golf_tree` + `Links.lean`, and `limb_prove::tree::prove_tree` + `BlcVerify.lean`) + **Blind-TIPL** (`WorldEnd/Blind`, `v2.9.0+` — persistent `Pool`, `RegionIr` fusion, multi-call `loop` body fusion, `first_zero_until`, `prove_never_region_certificate` / Lean 4 theorem export & counter-machine accelerator)
+- **Release Version:** `Pimp-PLIM v0.4.1` (GitHub / local repository: **`Plim`**, PyPI / `pip`: **`Pimp-PLIM`**; core `eid-v1` / `fid-v1` / `peid-v1` / `pfid-v1` codecs remain frozen at `v0.1.0` with zero breaking changes)
+- **Dual Execution & Proof Engines:** **Limb-TILC** (`WorldEnd/Limb`, `v0.9.0` — pure-$\beta$ partial evaluator + `dag_to_nodes`, `Y`-safe optimizer, `limb-arith` affine shortcuts, symbolic tower analyzer, `golf_tree` + `GolfResult::link_steps()` + `Links.lean`, and warm `limb_prove::tree::TreeProver` + `BlcVerify.lean`) + **Blind-TIPL** (`WorldEnd/Blind`, `v2.9.1` — persistent `Pool`, `RegionIr` fusion, multi-call `loop` body fusion, `first_zero_until`, `prove_never_region_certificate` / Lean 4 theorem export & counter-machine accelerator)
 - **Formal Verification Toolchain:** Lean `4.37.0` (`leanprover/lean4:v4.37.0`, unified with `Blind-TIPL` and `Limb-TILC`; `9/9` modules / `71` audited theorems in `3.75 s`, `0` warnings, `0` `sorryAx`, `0` custom axioms)
 
 ---
@@ -142,7 +142,7 @@ To iterate a Blind machine $P_i$ without stepping through Pimp's $\lambda$-evalu
 
 ---
 
-## 5. Unified `.xd` Surface Language (`v0.4.0`)
+## 5. Unified `.xd` Surface Language (`v0.4.1`)
 
 A single `.xd` file freely mixes Blind TIPL `program` blocks, Pimp `function` definitions (including unified `loop` control flow), `$global` definitions, `import` statements, and `eval` queries inside one shared `$`-prefixed top-level symbol namespace (duplicate `$`-names are rejected).
 
@@ -218,9 +218,9 @@ Key compiler invariants (`pimp-xd::loop_compile`):
 
 ---
 
-## 6. `XdSession` 3-Tier Fast Dispatch, Multi-Call Loop Fusion & Unified Prover (`v0.4.0`)
+## 6. `XdSession` 3-Tier Fast Dispatch, Multi-Call Loop Fusion & Unified Prover (`v0.4.1`)
 
-In `Pimp-PLIM v0.4.0`, `XdSession` (`pimp-xd::runtime`) maintains a single persistent `Blind::Pool`, a warm `EvalSession` (`Limb::Engine` + `DagEngine`, including the direct `EvalSession::eval_lid` fast path with zero `LID <-> EID` roundtrip and direct `limb-arith` affine shortcuts), cached `RegionIr`s (`ir_by_pid`), and pre-compiled zero-closure `FastBlindPlan`s (`pimp-eval::blind_fuse` + `pimp-eval::loop_fuse`) for every fusible `$function` (including multi-call `for`, `for..while`, and unbounded `while` loops), routing every evaluation through a deterministic **3-tier dispatch pipeline**:
+In `Pimp-PLIM v0.4.1`, `XdSession` (`pimp-xd::runtime`) maintains a single persistent `Blind::Pool`, a warm `EvalSession` (`Limb::Engine` + `DagEngine` + lazy warm `TreeProver`, including the direct `EvalSession::eval_lid` fast path with zero `LID <-> EID` roundtrip and direct `limb-arith` affine shortcuts), cached `RegionIr`s (`ir_by_pid`), and pre-compiled zero-closure `FastBlindPlan`s (`pimp-eval::blind_fuse` + `pimp-eval::loop_fuse`) for every fusible `$function` (including multi-call `for`, `for..while`, and unbounded `while` loops), routing every evaluation through a deterministic **3-tier dispatch pipeline**:
 
 ```text
   .xd source ──▶ parse + compile ──▶ XdSession (warm EvalSession + persistent Pool + FastBlindPlan cache)

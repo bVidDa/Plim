@@ -1,9 +1,9 @@
-# `pimp` Bridge & RPC Contract (`Pimp-PLIM v0.4.0` / `pimp-rpc-1`)
+# `pimp` Bridge & RPC Contract (`Pimp-PLIM v0.4.1` / `pimp-rpc-1`)
 
-Versioned interoperability contract governing the machine-readable surfaces of **Pimp-PLIM `v0.4.0`** (GitHub / local repository: **`Plim`**, PyPI / `pip`: **`Pimp-PLIM`**), harmonized with **`limb-rpc-1`**:
-- **Persistent NDJSON RPC server:** `pimp rpc` (protocol `"pimp-rpc-1"` over `stdin`/`stdout`, **8 methods**)
+Versioned interoperability contract governing the machine-readable surfaces of **Pimp-PLIM `v0.4.1`** (GitHub / local repository: **`Plim`**, PyPI / `pip`: **`Pimp-PLIM`**), harmonized with **`limb-rpc-1`**:
+- **Persistent NDJSON RPC server:** `pimp rpc` (protocol `"pimp-rpc-1"` over `stdin`/`stdout`, **8 methods**, warm `EvalSession` with direct `eval_lid` and lazy warm `TreeProver`)
 - **One-shot CLI `--json`, formal proving & compilation commands:** consistent `--json` across CLI subcommands (including `pid-to-lid` and `peid-to-lid` both with and without `--golf`), `prove eid|lid|pid`, `compile-pid`, `pid-to-lid [--golf]`, `peid-to-lid [--golf]`, and `fid-to-lid`
-- **Canonical cross-engine identity:** exact frozen (`v0.1.0`) `EID` / `FID` / `PEID` / `PFID` bijections bridging **Limb-TILC** (`WorldEnd/Limb`, `v0.8.0` / `v0.9.0`-ready — `LID` / BLC / `limb-prove` / `limb-arith`) and **Blind-TIPL** (`WorldEnd/Blind`, `v2.9.0+` — `PID` / `RegionIr` / `blind-core`)
+- **Canonical cross-engine identity:** exact frozen (`v0.1.0`) `EID` / `FID` / `PEID` / `PFID` bijections bridging **Limb-TILC** (`WorldEnd/Limb`, `v0.9.0` — `LID` / BLC / warm `TreeProver` / `limb-arith`) and **Blind-TIPL** (`WorldEnd/Blind`, `v2.9.1` — `PID` / `RegionIr` / `blind-core`)
 
 ---
 
@@ -106,7 +106,7 @@ Reports the canonical ecosystem project/repository identity, crate version, RPC 
 // Request
 {"id": 2, "method": "version"}
 // Response
-{"id": 2, "ok": true, "protocol": "pimp-rpc-1", "result": {"project": "Pimp-PLIM", "repository": "Plim", "crate_version": "0.4.0", "protocol": "pimp-rpc-1", "formats": ["eid-v1", "fid-v1", "peid-v1", "pfid-v1"]}}
+{"id": 2, "ok": true, "protocol": "pimp-rpc-1", "result": {"project": "Pimp-PLIM", "repository": "Plim", "crate_version": "0.4.1", "protocol": "pimp-rpc-1", "formats": ["eid-v1", "fid-v1", "peid-v1", "pfid-v1"]}}
 ```
 
 ---
@@ -263,7 +263,7 @@ Unified formal termination / non-termination prover bridging `limb_prove::tree::
 
 ---
 
-## 5. One-Shot CLI `--json` & `v0.4.0` Commands
+## 5. One-Shot CLI `--json` & `v0.4.1` Commands
 
 The CLI shares the exact JSON serializers in `crates/pimp-cli/src/cmd_rpc.rs` and `crates/pimp-cli/src/cmd_prove.rs` so `--json` output matches `pimp rpc` payloads field-for-field. In `v0.4.0`, `pimp pid-to-lid <PID> --json` and `pimp peid-to-lid <PEID> [max_nat] --json` emit JSON **both with and without `--golf`** (matching the `compile_pid` RPC schema), and `--golf` exposes full `GolfConfig` controls (`--max-steps`/`--steps`, `--max-nodes`/`--nodes`, `--au`, and `--metric nodes|blc|lid|rank`):
 

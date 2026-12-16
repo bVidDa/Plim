@@ -1,11 +1,11 @@
-//! Live `Limb v0.8.0+` partial-evaluation and symbolic-tower bridge over `&[limb_codec::Node]`.
+//! Live `Limb v0.9.0` partial-evaluation and symbolic-tower bridge over `&[limb_codec::Node]`.
 //!
 //! Operates directly on preorder `limb_codec::Node` tapes (zero `LID` roundtrip overhead),
 //! lifting canonical Curry `Y` combinators and `Nat(c)` leaves into temporary free variables so
 //! `Limb` eliminates higher-order plumbing around opaque `PID`s, `while` loops, and giant `Nat`s
 //! without unrolling `Y` or unfolding any literal. Zero floats (`0` floats). `wasm32`-clean.
 
-use limb_codec::{DagTerm, Limits, Rank, Status};
+use limb_codec::{dag_to_nodes, Limits, Rank, Status};
 use limb_eval::grammar::Budget;
 use limb_eval::Engine;
 use num_bigint::BigUint;
@@ -261,42 +261,6 @@ pub fn partial_eval_with_limb(
     partial_eval_with_engine(&mut Engine::default(), expr, context, max_steps, max_nodes)
 }
 
-/// Iteratively unfold a topologically ordered `DagTerm` slice (0-based De Bruijn indices,
-/// root at last element) into a preorder Pimp [`Expr`] (De Bruijn levels).
-fn dag_terms_to_expr(terms: &[DagTerm], context: u64, max_nodes: u64) -> Option<Expr> {
-    if terms.is_empty() || max_nodes == 0 { return None; }
-    enum Frame { Visit(u32, u64), PatchRight(usize) }
-    let mut nodes: Vec<Node> = Vec::new();
-    let mut stack = vec![Frame::Visit(u32::try_from(terms.len() - 1).ok()?, context)];
-    while let Some(frame) = stack.pop() {
-        match frame {
-            Frame::PatchRight(app_idx) => patch_right(&mut nodes, app_idx),
-            Frame::Visit(mut id, depth) => {
-                if (nodes.len() as u64) >= max_nodes { return None; }
-                let mut k = 0u64;
-                while let DagTerm::Lam(body) = *terms.get(id as usize)? {
-                    k = k.checked_add(1)?;
-                    id = body;
-                }
-                let d_in = depth.checked_add(k)?;
-                match *terms.get(id as usize)? {
-                    DagTerm::Var(idx) => {
-                        let lvl = d_in.checked_sub(u64::from(idx))?.checked_sub(1)?;
-                        nodes.push(Node { k, kind: NodeKind::Var(lvl) });
-                    }
-                    DagTerm::App(l, r) => {
-                        let app_idx = nodes.len();
-                        nodes.push(Node { k, kind: NodeKind::App { right: 0 } });
-                        stack.extend([Frame::Visit(r, d_in), Frame::PatchRight(app_idx), Frame::Visit(l, d_in)]);
-                    }
-                    DagTerm::Lam(_) => unreachable!(),
-                }
-            }
-        }
-    }
-    Some(Expr { nodes })
-}
-
 /// Partially evaluate `expr` at binder depth `context` using a reusable `Limb` [`Engine`]'s
 /// hash-consed DAG normalizer (`normalize_dag_tree`) to avoid intermediate tree blowup.
 pub fn partial_eval_dag_with_engine(
@@ -310,9 +274,10 @@ pub fn partial_eval_dag_with_engine(
         return Ok(None);
     };
     if form.nodes > MAX_DAG_UNFOLD_NODES { return Ok(None); }
-    let Some(raw) = dag_terms_to_expr(&form.terms, prep.limb_context, MAX_DAG_UNFOLD_NODES) else {
+    let Some(limb_out) = dag_to_nodes(&form.terms, prep.limb_context, MAX_DAG_UNFOLD_NODES) else {
         return Ok(None);
     };
+    let raw = limb_nodes_to_pimp(&limb_out);
     Ok(Some((restore_from_limb(raw, context, &prep)?, form.work, form.steps)))
 }
 

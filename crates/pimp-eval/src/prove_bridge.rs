@@ -18,7 +18,7 @@ use blind_core::{Pool, StopResult};
 use limb_codec::{ast_nodes, format_blc, format_lam, Node as LimbNode, Rank};
 use limb_index::golf::{golf_tree, GolfConfig};
 use limb_index::Metric;
-use limb_prove::tree::{prove_tree, TreeProof, TreeProveOpts};
+use limb_prove::tree::{TreeProof, TreeProveOpts, TreeProver};
 use num_bigint::BigUint;
 use num_traits::{ToPrimitive, Zero};
 use pimp_codec::{
@@ -108,27 +108,16 @@ fn blind_axiom_tag(axiom: &ProofAxiom) -> &'static str {
     }
 }
 
-fn count_link_steps(link: Option<&str>) -> u64 {
-    let Some(cert) = link else { return 0; };
-    let mut parts = cert.split_whitespace();
-    let _ = (parts.next(), parts.next());
-    let steps_in = |p: Option<&str>| match p {
-        None | Some("-") | Some("") => 0,
-        Some(s) => s.split(',').filter(|seg| !seg.is_empty()).count() as u64,
-    };
-    steps_in(parts.next()) + steps_in(parts.next())
-}
-
 /// Prove normalization or certified divergence of a closed preorder `Limb` node tape
-/// via `limb_prove::tree::prove_tree`, extracting `BlcVerify.lean` certificate payloads.
+/// using a warm reusable [`TreeProver`], extracting `BlcVerify.lean` certificate payloads.
 #[must_use]
-pub fn prove_limb_nodes(nodes: &[LimbNode], deep: bool) -> ProveReport {
+pub fn prove_limb_nodes_with(prover: &mut TreeProver, nodes: &[LimbNode], deep: bool) -> ProveReport {
     if nodes.is_empty() {
         return unknown_report(ProveBackend::LimbProveTree, "empty node tape".to_owned());
     }
     let opts = TreeProveOpts { deep, ..TreeProveOpts::default() };
     let blc_bits = format_blc(nodes);
-    match prove_tree(nodes, &opts) {
+    match prover.prove(nodes, &opts) {
         TreeProof::Normal { steps, nf_tree, cert } => report(
             ProveVerdict::NormalForm,
             ProveBackend::LimbProveTree,
@@ -171,27 +160,41 @@ pub fn prove_limb_nodes(nodes: &[LimbNode], deep: bool) -> ProveReport {
         }
         TreeProof::Unknown => unknown_report(
             ProveBackend::LimbProveTree,
-            "limb_prove::tree::prove_tree inconclusive within budget".to_owned(),
+            "limb_prove::tree::TreeProver inconclusive within budget".to_owned(),
         ),
     }
+}
+
+/// Prove normalization or certified divergence of a closed preorder `Limb` node tape
+/// via a fresh [`TreeProver`], extracting `BlcVerify.lean` certificate payloads.
+#[must_use]
+pub fn prove_limb_nodes(nodes: &[LimbNode], deep: bool) -> ProveReport {
+    prove_limb_nodes_with(&mut TreeProver::new(), nodes, deep)
+}
+
+/// Decode a closed `Limb` `LID` and prove normalization or certified divergence using a warm [`TreeProver`].
+#[must_use]
+pub fn prove_lid_with(prover: &mut TreeProver, lid: &BigUint, deep: bool) -> ProveReport {
+    let mut nodes = Vec::new();
+    if Rank::from(lid.clone()).decode(0, &mut nodes).is_none() {
+        return unknown_report(ProveBackend::LimbProveTree, format!("failed to decode LID {lid}"));
+    }
+    prove_limb_nodes_with(prover, &nodes, deep)
 }
 
 /// Decode a closed `Limb` `LID` and prove normalization or certified divergence.
 #[must_use]
 pub fn prove_lid(lid: &BigUint, deep: bool) -> ProveReport {
-    let mut nodes = Vec::new();
-    if Rank::from(lid.clone()).decode(0, &mut nodes).is_none() {
-        return unknown_report(ProveBackend::LimbProveTree, format!("failed to decode LID {lid}"));
-    }
-    prove_limb_nodes(&nodes, deep)
+    prove_lid_with(&mut TreeProver::new(), lid, deep)
 }
 
-/// Prove normalization or certified divergence of a closed Pimp `EID` (`context = 0`).
-///
-/// Routes `eid % 3 == 2` directly via [`ProveBackend::DirectNat`], `Nat`-free terms directly
-/// to [`prove_limb_nodes`], and `Nat`-bearing terms through [`DagEngine`] with fallback to
-/// `NatToLimb::BalancedBinary` + [`prove_limb_nodes`].
-pub fn prove_eid(eid: &BigUint, deep: bool) -> Result<ProveReport, CodecError> {
+/// Prove normalization or certified divergence of a closed Pimp `EID` (`context = 0`) using a
+/// warm reusable [`TreeProver`].
+pub fn prove_eid_with(
+    prover: &mut TreeProver,
+    eid: &BigUint,
+    deep: bool,
+) -> Result<ProveReport, CodecError> {
     if is_mod3_eq2(eid) {
         let n = eid / 3u32;
         return Ok(report(
@@ -209,7 +212,7 @@ pub fn prove_eid(eid: &BigUint, deep: bool) -> Result<ProveReport, CodecError> {
     };
     if !has_nat(&expr) {
         return Ok(match pimp_to_limb_nodes(&expr, 0, &mut NatToLimb::Reject) {
-            Ok(limb_nodes) => prove_limb_nodes(&limb_nodes, deep),
+            Ok(limb_nodes) => prove_limb_nodes_with(prover, &limb_nodes, deep),
             Err(e) => unknown_report(ProveBackend::LimbProveTree, format!("limb conversion failed: {e}")),
         });
     }
@@ -232,12 +235,17 @@ pub fn prove_eid(eid: &BigUint, deep: bool) -> Result<ProveReport, CodecError> {
         ));
     }
     Ok(match pimp_to_limb_nodes(&expr, 0, &mut NatToLimb::BalancedBinary) {
-        Ok(limb_nodes) => prove_limb_nodes(&limb_nodes, deep),
+        Ok(limb_nodes) => prove_limb_nodes_with(prover, &limb_nodes, deep),
         Err(e) => unknown_report(
             ProveBackend::PimpDag,
             format!("DagEngine {:?}; BalancedBinary conversion failed: {e}", dres.status),
         ),
     })
+}
+
+/// Prove normalization or certified divergence of a closed Pimp `EID` (`context = 0`).
+pub fn prove_eid(eid: &BigUint, deep: bool) -> Result<ProveReport, CodecError> {
+    prove_eid_with(&mut TreeProver::new(), eid, deep)
 }
 
 /// Prove whether `stop_var` of a Blind `PID` reaches `0` within `horizon` or provably never
@@ -328,7 +336,7 @@ pub fn golf_limb_nodes_with(nodes: &[LimbNode], config: &GolfConfig) -> Option<G
     let res = golf_tree(nodes, config)?;
     let blc = format_blc(&res.best_tree).unwrap_or_default();
     let lam = format_lam(&res.best_tree);
-    let steps = count_link_steps(res.link.as_deref());
+    let steps = res.link_steps();
     Some(GolfReport {
         before_nodes: res.nodes_before,
         after_nodes: res.nodes_after,

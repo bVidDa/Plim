@@ -43,10 +43,11 @@ pub use limb_bridge::{
 };
 pub use limb_index::golf::GolfConfig;
 pub use limb_index::Metric as GolfMetric;
+pub use limb_prove::tree::TreeProver;
 pub use prove_bridge::{
     golf_limb_nodes, golf_limb_nodes_with, golf_peid, golf_peid_with, golf_pid, golf_pid_with,
-    prove_blind_stop, prove_eid, prove_lid, prove_limb_nodes, GolfReport, ProveBackend,
-    ProveReport, ProveVerdict,
+    prove_blind_stop, prove_eid, prove_eid_with, prove_lid, prove_lid_with, prove_limb_nodes,
+    prove_limb_nodes_with, GolfReport, ProveBackend, ProveReport, ProveVerdict,
 };
 pub use session::{EvalSession, SessionEvalResult};
 pub use sym_nat::{SymExpr, SymNat, SymOp};

@@ -11,7 +11,7 @@ use limb_codec::{Limits, Rank, ResultRow, Status};
 use limb_eval::grammar::Budget as GrammarBudget;
 use limb_eval::Engine as LimbEngine;
 use limb_prove::demand_pos::prove_normal_demand_nodes;
-use limb_prove::tree::{prove_tree, TreeProof, TreeProveOpts};
+use limb_prove::tree::{TreeProof, TreeProveOpts, TreeProver};
 use num_bigint::BigUint;
 use num_traits::ToPrimitive;
 use pimp_codec::{
@@ -50,6 +50,7 @@ impl SessionEvalResult {
 pub struct EvalSession {
     limb: LimbEngine,
     dag: DagEngine,
+    prover: Option<TreeProver>,
     tree_buf: Vec<limb_codec::Node>,
     out_buf: Vec<limb_codec::Node>,
 }
@@ -147,6 +148,7 @@ impl EvalSession {
         Self {
             limb: LimbEngine::default(),
             dag: DagEngine::new(dag_max_work(budget), budget.max_nat_expand),
+            prover: None,
             tree_buf: Vec::new(),
             out_buf: Vec::new(),
         }
@@ -160,6 +162,11 @@ impl EvalSession {
     /// Borrow the underlying reusable Pimp `DagEngine`.
     pub fn dag_mut(&mut self) -> &mut DagEngine {
         &mut self.dag
+    }
+
+    /// Borrow the lazily initialized warm `Limb` [`TreeProver`].
+    pub fn prover_mut(&mut self) -> &mut TreeProver {
+        self.prover.get_or_insert_with(TreeProver::new)
     }
 
     /// Normalize a `Limb` `LID` (`Rank`) directly at 100% native `Limb` speed (`limb-arith` + `Machine`).
@@ -328,7 +335,8 @@ impl EvalSession {
             deep: false,
             ..TreeProveOpts::default()
         };
-        match prove_tree(&self.tree_buf, &opts) {
+        let prover = self.prover.get_or_insert_with(TreeProver::new);
+        match prover.prove(&self.tree_buf, &opts) {
             TreeProof::Divergent { .. } => SessionEvalResult {
                 status: EvalStatus::NonTerminating,
                 is_cycle: res.is_cycle,
