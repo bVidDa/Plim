@@ -1,11 +1,18 @@
-# Pimp v0.2.0 — Unified `loop` Control Flow, Auto-Canonical Blind Permutation & Euclidean GCD
+# Pimp v0.3.0 — Unified `loop` Control Flow, Multi-Call Loop Fusion & Euclidean GCD
 #
-# Demonstrates all four unified `loop` idioms with strict JS-like call syntax,
-# zero arithmetic operators, zero floats, and seamless Blind TIPL integration:
-#   1. Bounded `for (n)`                 — $fib_loop(n) with auto-canonical register permutation
+# Demonstrates all unified `loop` idioms with strict JS-like call syntax,
+# zero arithmetic operators, zero floats, and seamless Blind TIPL fusion (`blind_calls == 1`):
+#   1. Bounded `for (n)`                 — $fib_loop(n) & multi-call $fib_add_loop(n) fused to 1 Blind call
 #   2. Conditional `for (1) while (c)`   — $swap_if(cond, a, b)
 #   3. Bounded + guarded `for ... while` — $collatz_until_halt(n, limit) to T = 10^12
-#   4. Unbounded `while (b)`             — $gcd(a, b) via Blind $divmod(a, b)
+#   4. Unbounded `while (b)`             — $gcd(a, b) via Blind $divmod(a, b) fused to 1 Blind call
+
+# 0. Blind D0 addition (W = 3): $add(x, y) -> r
+program $add(x, y) {
+    0=[r]
+    (x||r)
+    (y||r)
+}
 
 # 1. Blind D0 Fibonacci step machine (W = 3, canonical order: r0=a, r1=c, r2=b):
 #    Natural parameter order is (a, b, c); Pimp auto-permutes to canonical (a, c, b).
@@ -64,6 +71,15 @@ function $fib_loop(n) {
     return a
 }
 
+# Idiom 1b: Multi-call loop body fusion (`$add` inside `for (n)` -> 1 fused Blind::Pool call):
+function $fib_add_loop(n) {
+    a, b = loop(0, 1) for (n) {
+        s = $add(a, b)
+        return b, s
+    }
+    return a
+}
+
 # Idiom 2: Conditional `if` (`for (1) while (cond)`):
 function $swap_if(cond, a, b) {
     a, b = loop(a, b) for (1) while (cond) {
@@ -93,8 +109,9 @@ function $gcd(a, b) {
 # Verified evaluations:
 eval $fib_loop(10)                             # 55
 eval $fib_loop(100)                            # 354224848179261915075
+eval $fib_add_loop(100)                        # 354224848179261915075 (multi-call $add loop fused -> 1 Blind call)
 eval $swap_if(1, 10, 20)                       # (20, 10)
 eval $swap_if(0, 10, 20)                       # (10, 20)
-eval $collatz_until_halt(27, 1000000000000)    # (14, 0, 0, 1, 0) — while (x) stops at first pass t = 14 where x hits 0 (Rule B3 stop_variable = Some(x))
-eval $gcd(48, 18)                              # 6
-eval $gcd(1071, 462)                           # 21
+eval $collatz_until_halt(27, 1000000000000)    # (14, 0, 0, 1, 0) — while (x) stops at first pass t = 14 where x hits 0 (FastBlindPlan stop_var = Some(x))
+eval $gcd(48, 18)                              # 6 (fused multi-call while -> 1 Blind call)
+eval $gcd(1071, 462)                           # 21 (fused multi-call while -> 1 Blind call)

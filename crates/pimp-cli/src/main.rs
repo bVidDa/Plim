@@ -1,5 +1,6 @@
-//! Command-line interface for Pimp (`v0.2.0`).
+//! Command-line interface for Pimp (`v0.3.0`).
 
+mod cmd_prove;
 mod cmd_rpc;
 mod json;
 
@@ -7,7 +8,7 @@ use json::to_json_string;
 use num_bigint::BigUint;
 use pimp_codec::{
     decode_eid, decode_fid, decode_peid, decode_pfid, eid_to_lid, encode_eid, format_bridged_expr,
-    format_bridged_func, format_expr, format_func, lid_to_eid, peid_to_lid, NatToLimb,
+    format_bridged_func, format_expr, format_func, lid_to_eid, NatToLimb,
 };
 use pimp_eval::{
     census_eids, census_fids, census_peids, eval_lid_symbolic, CensusReport, EvalBudget,
@@ -18,7 +19,7 @@ use std::env;
 use std::path::Path;
 use std::process;
 
-fn usage() -> ! {
+pub(crate) fn usage() -> ! {
     eprintln!(
         "pimp v{} — canonical functional language (eid-v1 / fid-v1 / peid-v1 / pfid-v1)\n\
          \n\
@@ -29,11 +30,14 @@ fn usage() -> ! {
            pimp decode-pfid <N>\n\
            pimp eid-to-lid <N> [max_nat=256]\n\
            pimp lid-to-eid <N>\n\
-           pimp pid-to-lid <PID>\n\
-           pimp peid-to-lid <PEID> [max_nat=256]\n\
+           pimp pid-to-lid <PID> [--golf] [--metric nodes|blc|rank] [--json]\n\
+           pimp peid-to-lid <PEID> [max_nat=256] [--golf] [--metric nodes|blc|rank] [--json]\n\
            pimp fid-to-lid <FID> [max_nat=256]\n\
            pimp compile-pid <script.xd> <$name>\n\
            pimp symbolic-lid <N>\n\
+           pimp prove eid <N> [--deep] [--json]\n\
+           pimp prove lid <N> [--deep] [--json]\n\
+           pimp prove pid <PID> <init0,init1,...> <stop_var> [horizon=1000000000] [--json]\n\
            pimp eval-eid <N> [max_steps=20000] [--json]\n\
            pimp census-eid <START> <COUNT> [max_steps=5000] [--json]\n\
            pimp census-fid <START> <COUNT> [max_steps=5000] [--json]\n\
@@ -45,12 +49,12 @@ fn usage() -> ! {
     process::exit(2);
 }
 
-fn die(msg: &str) -> ! {
+pub(crate) fn die(msg: &str) -> ! {
     eprintln!("{msg}");
     process::exit(1);
 }
 
-fn parse_big(s: &str) -> BigUint {
+pub(crate) fn parse_big(s: &str) -> BigUint {
     s.parse::<BigUint>()
         .unwrap_or_else(|_| die(&format!("invalid non-negative integer: {s}")))
 }
@@ -294,27 +298,9 @@ fn main() {
                 println!("expr = {}", format_expr(&expr, 0));
             }
         }
-        "pid-to-lid" => {
-            if args.len() < 2 { usage(); }
-            let pid = parse_big(&args[1]);
-            let info = cmd_rpc::compile_pid_to_limb(&pid)
-                .unwrap_or_else(|e| die(&format!("compile error: {e}")));
-            println!("PID({pid}):");
-            println!("  nodes = {}", info.nodes);
-            println!("  width = {}", info.width);
-            println!("  blc   = {}", info.blc);
-            println!("  lid   = {}", info.lid);
-            println!("  lam   = {}", info.lam);
-        }
-        "peid-to-lid" => {
-            if args.len() < 2 { usage(); }
-            let n = parse_big(&args[1]);
-            let max_nat: u64 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(256);
-            let be = decode_peid(&n).unwrap_or_else(|e| die(&format!("decode error: {e}")));
-            let rank = peid_to_lid(&be, &mut NatToLimb::Unfold { max_nat })
-                .unwrap_or_else(|e| die(&format!("conversion error: {e}")));
-            println!("PEID({n}) -> LID({})", rank.to_biguint());
-        }
+        "pid-to-lid" => cmd_prove::cmd_pid_to_lid(&args),
+        "peid-to-lid" => cmd_prove::cmd_peid_to_lid(&args),
+        "prove" => cmd_prove::cmd_prove(&args),
         "fid-to-lid" => {
             if args.len() < 2 { usage(); }
             let n = parse_big(&args[1]);

@@ -1,6 +1,7 @@
 //! Stateful NDJSON RPC server (`pimp-rpc-1`) and shared JSON formatters for `pimp-cli`.
 //! Keeps one warm [`pimp_xd::XdSession`] (`EvalSession` + persistent `Blind::Pool`). Zero floats.
 
+use crate::cmd_prove::{golf_report_json, parse_metric, prove_report_json};
 use crate::json::{parse_json, to_json_string, JsonValue};
 use num_bigint::BigUint;
 use pimp_codec::{
@@ -12,9 +13,9 @@ use pimp_codec::{
 };
 use pimp_eval::{
     bterm_as_nat, bterm_as_nat_with_pool, bterm_to_expr, census_eids, census_fids, census_peids,
-    eval_bridged_with_pool, eval_bterm_status_with_runtime, eval_lid_symbolic, BTerm,
-    BlindRuntime, BlindStats, BorrowedBlindRuntime, CensusReport, EvalBudget, EvalSession,
-    EvalStatus,
+    eval_bridged_with_pool, eval_bterm_status_with_runtime, eval_lid_symbolic, golf_peid, golf_pid,
+    prove_blind_stop, prove_eid, prove_lid, BTerm, BlindRuntime, BlindStats, BorrowedBlindRuntime,
+    CensusReport, EvalBudget, EvalSession, EvalStatus, GolfMetric,
 };
 use pimp_xd::{
     load_script_with_imports, parse_script, CompiledEnv, EvalOutput, RunOptions, Script, Stmt,
@@ -118,12 +119,11 @@ pub fn status_name(status: EvalStatus, is_cycle: bool) -> &'static str {
     match status {
         EvalStatus::NormalForm if !is_cycle => "NormalForm",
         EvalStatus::NonTerminating => "NonTerminating",
-        EvalStatus::Cycle => "Cycle",
+        EvalStatus::Cycle | EvalStatus::NormalForm => "Cycle",
         _ if is_cycle => "Cycle",
         EvalStatus::StepLimit => "StepLimit",
         EvalStatus::NodeLimit => "NodeLimit",
         EvalStatus::ExpandLimit => "ExpandLimit",
-        EvalStatus::NormalForm => "Cycle",
     }
 }
 
@@ -204,8 +204,8 @@ pub fn census_report_json(kind: &str, rep: &CensusReport) -> JsonValue {
 fn blind_stats_json(s: &BlindStats) -> JsonValue {
     j_obj(vec![
         ("blind_calls", j_u64(s.blind_calls)), ("blind_t1_calls", j_u64(s.blind_t1_calls)),
-        ("blind_tn_calls", j_u64(s.blind_tn_calls)),
-        ("total_logical_steps", JsonValue::biguint_str(&s.total_logical_steps)), ("zero_shortcuts", j_u64(s.zero_shortcuts)),
+        ("blind_tn_calls", j_u64(s.blind_tn_calls)), ("total_logical_steps", JsonValue::biguint_str(&s.total_logical_steps)),
+        ("zero_shortcuts", j_u64(s.zero_shortcuts)),
     ])
 }
 
@@ -217,51 +217,32 @@ fn load_source_or_path(p: &JsonValue) -> Result<Script, RpcErr> {
 
 fn rpc_codec(p: &JsonValue) -> Result<JsonValue, RpcErr> {
     let (op, id, ctx, max_nat) = (req_str(p, "op")?, req_big(p, "id")?, opt_u64(p, "context", 0)?, opt_u64(p, "max_nat", 256)?);
+    let exec = |e: pimp_codec::CodecError| RpcErr::exec(e.to_string());
     match op {
         "decode_eid" => {
-            let e = decode_eid(&id, ctx).map_err(|e| RpcErr::exec(e.to_string()))?;
-            Ok(j_obj(vec![
-                ("op", j_str(op)), ("id", JsonValue::biguint_str(&id)), ("context", j_u64(ctx)),
-                ("formatted", j_str(format_expr(&e, ctx))), ("js", j_str(format_expr_js(&e, ctx))), ("nodes", j_usize(e.nodes.len())),
-            ]))
+            let e = decode_eid(&id, ctx).map_err(exec)?;
+            Ok(j_obj(vec![("op", j_str(op)), ("id", JsonValue::biguint_str(&id)), ("context", j_u64(ctx)), ("formatted", j_str(format_expr(&e, ctx))), ("js", j_str(format_expr_js(&e, ctx))), ("nodes", j_usize(e.nodes.len()))]))
         }
         "decode_fid" => {
-            let f = decode_fid(&id, ctx).map_err(|e| RpcErr::exec(e.to_string()))?;
-            Ok(j_obj(vec![
-                ("op", j_str(op)), ("id", JsonValue::biguint_str(&id)), ("context", j_u64(ctx)),
-                ("arity", j_u64(f.arity)), ("assigns", j_usize(f.assigns.len())), ("outputs", j_usize(f.returns.len())),
-                ("formatted", j_str(format_func(&f, ctx))), ("js", j_str(format_func_js(&f, ctx))),
-            ]))
+            let f = decode_fid(&id, ctx).map_err(exec)?;
+            Ok(j_obj(vec![("op", j_str(op)), ("id", JsonValue::biguint_str(&id)), ("context", j_u64(ctx)), ("arity", j_u64(f.arity)), ("assigns", j_usize(f.assigns.len())), ("outputs", j_usize(f.returns.len())), ("formatted", j_str(format_func(&f, ctx))), ("js", j_str(format_func_js(&f, ctx)))]))
         }
         "decode_peid" => {
-            let be = decode_peid(&id).map_err(|e| RpcErr::exec(e.to_string()))?;
-            Ok(j_obj(vec![
-                ("op", j_str(op)), ("id", JsonValue::biguint_str(&id)), ("pids", j_bigs(&be.pids)),
-                ("nodes", j_usize(be.expr.nodes.len())), ("formatted", j_str(format_bridged_expr(&be))),
-            ]))
+            let be = decode_peid(&id).map_err(exec)?;
+            Ok(j_obj(vec![("op", j_str(op)), ("id", JsonValue::biguint_str(&id)), ("pids", j_bigs(&be.pids)), ("nodes", j_usize(be.expr.nodes.len())), ("formatted", j_str(format_bridged_expr(&be)))]))
         }
         "decode_pfid" => {
-            let bf = decode_pfid(&id).map_err(|e| RpcErr::exec(e.to_string()))?;
-            Ok(j_obj(vec![
-                ("op", j_str(op)), ("id", JsonValue::biguint_str(&id)), ("pids", j_bigs(&bf.pids)),
-                ("arity", j_u64(bf.func.arity)), ("assigns", j_usize(bf.func.assigns.len())),
-                ("outputs", j_usize(bf.func.returns.len())), ("formatted", j_str(format_bridged_func(&bf))),
-            ]))
+            let bf = decode_pfid(&id).map_err(exec)?;
+            Ok(j_obj(vec![("op", j_str(op)), ("id", JsonValue::biguint_str(&id)), ("pids", j_bigs(&bf.pids)), ("arity", j_u64(bf.func.arity)), ("assigns", j_usize(bf.func.assigns.len())), ("outputs", j_usize(bf.func.returns.len())), ("formatted", j_str(format_bridged_func(&bf)))]))
         }
         "eid_to_lid" => {
             let rank = eid_to_lid(&id, ctx, &mut NatToLimb::Unfold { max_nat }).map_err(|e| RpcErr::exec(e.to_string()))?;
-            Ok(j_obj(vec![
-                ("op", j_str(op)), ("eid", JsonValue::biguint_str(&id)), ("context", j_u64(ctx)),
-                ("lid", JsonValue::biguint_str(&rank.to_biguint())),
-            ]))
+            Ok(j_obj(vec![("op", j_str(op)), ("eid", JsonValue::biguint_str(&id)), ("context", j_u64(ctx)), ("lid", JsonValue::biguint_str(&rank.to_biguint()))]))
         }
         "lid_to_eid" => {
             let eid = lid_to_eid(&id.clone().into(), ctx).map_err(|e| RpcErr::exec(e.to_string()))?;
-            let expr = decode_eid(&eid, ctx).map_err(|e| RpcErr::exec(e.to_string()))?;
-            Ok(j_obj(vec![
-                ("op", j_str(op)), ("lid", JsonValue::biguint_str(&id)), ("context", j_u64(ctx)),
-                ("eid", JsonValue::biguint_str(&eid)), ("formatted", j_str(format_expr(&expr, ctx))),
-            ]))
+            let expr = decode_eid(&eid, ctx).map_err(exec)?;
+            Ok(j_obj(vec![("op", j_str(op)), ("lid", JsonValue::biguint_str(&id)), ("context", j_u64(ctx)), ("eid", JsonValue::biguint_str(&eid)), ("formatted", j_str(format_expr(&expr, ctx)))]))
         }
         _ => Err(RpcErr::bad(format!("unknown codec op '{op}'"))),
     }
@@ -356,10 +337,41 @@ fn rpc_census(p: &JsonValue) -> Result<JsonValue, RpcErr> {
     Ok(census_report_json(kind, &rep))
 }
 
-fn rpc_compile_pid(session: &mut RpcSession, p: &JsonValue) -> Result<JsonValue, RpcErr> {
-    let max_nat = opt_u64(p, "max_nat", 256)?;
+fn rpc_prove(session: &mut RpcSession, p: &JsonValue) -> Result<JsonValue, RpcErr> {
+    if has_key(p, "eid") {
+        let (eid, deep) = (req_big(p, "eid")?, opt_bool(p, "deep", false)?);
+        let rep = prove_eid(&eid, deep).map_err(|e| RpcErr::exec(e.to_string()))?;
+        return Ok(prove_report_json("eid", &eid.to_string(), &rep));
+    }
+    if has_key(p, "lid") {
+        let (lid, deep) = (req_big(p, "lid")?, opt_bool(p, "deep", false)?);
+        return Ok(prove_report_json("lid", &lid.to_string(), &prove_lid(&lid, deep)));
+    }
     if has_key(p, "pid") {
         let pid = req_big(p, "pid")?;
+        let Some(JsonValue::Array(items)) = p.get("init") else { return Err(RpcErr::bad("missing array field 'init'")); };
+        let init: Vec<BigUint> = items.iter().map(|v| v.as_biguint().map_err(|e| RpcErr::bad(format!("field 'init': {e}")))).collect::<Result<_, _>>()?;
+        let sv = p.get("stop_var").ok_or_else(|| RpcErr::bad("missing integer field 'stop_var'"))?.as_u64().map_err(|e| RpcErr::bad(format!("field 'stop_var': {e}")))?;
+        let stop_var = usize::try_from(sv).map_err(|_| RpcErr::bad("field 'stop_var' exceeds usize"))?;
+        let horizon = match p.get("horizon") { None | Some(JsonValue::Null) => BigUint::from(1_000_000_000u64), Some(v) => v.as_biguint().map_err(|e| RpcErr::bad(format!("field 'horizon': {e}")))? };
+        let rep = prove_blind_stop(&pid, &init, stop_var, &horizon, &mut session.xd.pool).map_err(RpcErr::exec)?;
+        return Ok(prove_report_json("pid", &pid.to_string(), &rep));
+    }
+    Err(RpcErr::bad("prove requires one of 'eid', 'lid', or 'pid'"))
+}
+
+fn rpc_compile_pid(session: &mut RpcSession, p: &JsonValue) -> Result<JsonValue, RpcErr> {
+    let (max_nat, golf) = (opt_u64(p, "max_nat", 256)?, opt_bool(p, "golf", false)?);
+    let metric = match p.get("metric") {
+        None | Some(JsonValue::Null) => GolfMetric::Nodes,
+        Some(v) => parse_metric(v.as_str().ok_or_else(|| RpcErr::bad("field 'metric' must be string"))?).map_err(RpcErr::bad)?,
+    };
+    if has_key(p, "pid") {
+        let pid = req_big(p, "pid")?;
+        if golf {
+            let rep = golf_pid(&pid, metric).map_err(|e| RpcErr::exec(e.to_string()))?.ok_or_else(|| RpcErr::exec(format!("golf returned no result for PID {pid}")))?;
+            return Ok(golf_report_json("pid", &pid, &rep));
+        }
         let info = compile_pid_to_limb(&pid).map_err(RpcErr::exec)?;
         return Ok(j_obj(vec![
             ("kind", j_str("pid")), ("pid", JsonValue::biguint_str(&pid)), ("lid", JsonValue::biguint_str(&info.lid)),
@@ -369,6 +381,10 @@ fn rpc_compile_pid(session: &mut RpcSession, p: &JsonValue) -> Result<JsonValue,
     if has_key(p, "peid") {
         let peid = req_big(p, "peid")?;
         let be = decode_peid(&peid).map_err(|e| RpcErr::exec(e.to_string()))?;
+        if golf {
+            let rep = golf_peid(&be, max_nat, metric).map_err(|e| RpcErr::exec(e.to_string()))?.ok_or_else(|| RpcErr::exec(format!("golf returned no result for PEID {peid}")))?;
+            return Ok(golf_report_json("peid", &peid, &rep));
+        }
         let rank = peid_to_lid(&be, &mut NatToLimb::Unfold { max_nat }).map_err(|e| RpcErr::exec(e.to_string()))?;
         return Ok(j_obj(vec![("kind", j_str("peid")), ("peid", JsonValue::biguint_str(&peid)), ("lid", JsonValue::biguint_str(&rank.to_biguint()))]));
     }
@@ -415,6 +431,7 @@ pub fn handle_rpc_line(session: &mut RpcSession, line: &str) -> String {
         "run" => rpc_run(session, params),
         "census" => rpc_census(params),
         "compile_pid" => rpc_compile_pid(session, params),
+        "prove" => rpc_prove(session, params),
         _ => Err(RpcErr { code: "method_not_found", msg: format!("unknown method '{method}'") }),
     };
     match outcome { Ok(result) => ok_env(id, result), Err(e) => err_env(id, e.code, e.msg) }

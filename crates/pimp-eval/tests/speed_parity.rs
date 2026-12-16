@@ -21,9 +21,10 @@ use pimp_codec::{
     pid_to_limb_nodes, pimp_to_limb_nodes, BridgedExpr, Expr, Func, NatToLimb, NodeKind,
 };
 use pimp_eval::{
-    bterm_as_nat, bterm_to_expr, compile_plan_to_pid, eval_bridged_with_runtime, eval_fast_plan,
-    eval_lid_symbolic, try_fuse_expr_to_plan, try_fuse_func_to_plan, BTerm, BlindRuntime,
-    BlindStats, EvalBudget, EvalSession, EvalStatus, FastBlindPlan, StepSpec, Term,
+    bterm_as_nat, bterm_to_expr, compile_plan_to_pid, default_pool, eval_bridged_with_runtime,
+    eval_fast_plan, eval_lid_symbolic, golf_pid, prove_blind_stop, prove_lid,
+    try_fuse_expr_to_plan, try_fuse_func_to_plan, BTerm, BlindRuntime, BlindStats, EvalBudget,
+    EvalSession, EvalStatus, FastBlindPlan, GolfMetric, ProveBackend, ProveVerdict, StepSpec, Term,
 };
 use std::sync::Arc;
 
@@ -401,5 +402,42 @@ fn suite_c_pid_to_lid_exact_parity_1_to_50_and_arithmetic() {
         let bterm = eval_bridged_with_runtime(&be.expr, &mut rt, EvalBudget::default()).expect("eval_bridged");
         let blind_val = bterm_as_nat(&bterm, &mut rt, EvalBudget::default()).expect("bterm_as_nat");
         assert_eq!(limb_val, blind_val, "PEID[{idx}] Limb != Blind");
+    }
+}
+
+// ============================================================================
+// Suite D — Unified Prover & Certified Golf Parity (v0.3.0)
+// ============================================================================
+
+#[test]
+fn suite_d_prover_and_golf_semantic_parity() {
+    let om = prove_lid(&big(441), false);
+    assert_eq!((om.verdict, om.backend), (ProveVerdict::NonTerminating, ProveBackend::LimbProveTree));
+    assert!(om.cert_tag.is_some() && om.lean_cert.is_some());
+
+    let mut pool = default_pool();
+    let never = prove_blind_stop(
+        &big(16_669), &[big(1), big(1), big(0), big(0)], 1, &big(1_000_000_000), &mut pool,
+    ).expect("prove_blind_stop PID 16669");
+    assert_eq!((never.verdict, never.backend), (ProveVerdict::NonTerminating, ProveBackend::BlindPool));
+    assert!(never.cert_tag.is_some() && never.lean_cert.is_some());
+
+    // Certified --golf on $add and PID 19 preserves exact bit-for-bit Blind register outputs!
+    let mut limb = LimbEngine::default();
+    for pid in [encode_ast_pid(&ast_add()), big(19)] {
+        let ir = lower_tree(&blind_decode(&BlindNat::from_biguint(pid.clone()), &BlindLimits::default(), None).unwrap()).unwrap();
+        let rep = golf_pid(&pid, GolfMetric::Nodes).expect("golf_pid").expect("golf report");
+        assert!(rep.after_nodes <= rep.before_nodes && is_valid_closed(&rep.nodes));
+        for init in test_vectors_for_width(ir.width).into_iter().take(4) {
+            let expected = raw_eval(&mut pool, &ir, &init, &BigUint::one());
+            let mut applied = rep.nodes.clone();
+            for &val in &init {
+                applied = app_limb_closed(&applied, &encode_church(&big(val)).expect("church"));
+            }
+            for (j, exp_reg) in expected.iter().enumerate() {
+                let got = eval_limb_church(&mut limb, &app_limb_closed(&applied, &[LNode::var(ir.width as u64, j as u64)]));
+                assert_eq!(&got, exp_reg, "golfed PID {pid} init={init:?} reg={j}");
+            }
+        }
     }
 }

@@ -245,28 +245,41 @@ fn demo_4_eid_lid_interop_and_hyper_tower() {
 fn demo_5_unified_loops_and_gcd() {
     let report = run_script_file(&example_path("loops_and_gcd.xd"), RunOptions::default())
         .expect("loops_and_gcd.xd should run cleanly");
-    assert_eq!(report.outputs.len(), 7);
+    assert_eq!(report.outputs.len(), 8);
 
     // Idiom 1: bounded `for (n)` with auto-canonical Blind register permutation.
     assert_nat(&report.outputs[0], "55");
+    assert!(report.outputs[0].stats.fused_blind_hit && report.outputs[0].stats.blind_calls == 1);
     assert_nat(&report.outputs[1], "354224848179261915075");
+    assert!(report.outputs[1].stats.fused_blind_hit && report.outputs[1].stats.blind_calls == 1);
 
-    // Idiom 2: conditional `for (1) while (cond)`.
-    assert_tuple(&report.outputs[2], &["20", "10"]);
-    assert_tuple(&report.outputs[3], &["10", "20"]);
+    // Idiom 1b: multi-call `$add` loop body fused into 1 Blind::Pool call!
+    assert_nat(&report.outputs[2], "354224848179261915075");
+    assert!(report.outputs[2].stats.fused_blind_hit);
+    assert_eq!(report.outputs[2].stats.blind_calls, 1);
+    assert_eq!(report.outputs[2].stats.blind_tn_calls, 1);
+
+    // Idiom 2: pure-functional conditional `for (1) while (cond)` (zero Blind PIDs -> Limb Tier 0A).
+    assert_tuple(&report.outputs[3], &["20", "10"]);
+    assert_eq!(report.outputs[3].stats.blind_calls, 0);
+    assert_tuple(&report.outputs[4], &["10", "20"]);
+    assert_eq!(report.outputs[4].stats.blind_calls, 0);
 
     // Idiom 3: bounded + guarded `for (limit) while (x)` — stops at first pass t = 14 where x = 0.
-    assert_tuple(&report.outputs[4], &["14", "0", "0", "1", "0"]);
-    assert_eq!(report.outputs[4].stats.blind_calls, 1);
-    assert_eq!(report.outputs[4].stats.blind_tn_calls, 1);
+    assert_tuple(&report.outputs[5], &["14", "0", "0", "1", "0"]);
+    assert!(report.outputs[5].stats.fused_blind_hit);
+    assert_eq!(report.outputs[5].stats.blind_calls, 1);
+    assert_eq!(report.outputs[5].stats.blind_tn_calls, 1);
     assert_eq!(
-        report.outputs[4].stats.total_logical_steps,
+        report.outputs[5].stats.total_logical_steps,
         BigUint::from(14u64)
     );
 
-    // Idiom 4: unbounded `while (b)` Euclidean GCD via Blind `$divmod`.
-    assert_nat(&report.outputs[5], "6");
-    assert_eq!(report.outputs[5].stats.blind_calls, 3);
-    assert_nat(&report.outputs[6], "21");
-    assert_eq!(report.outputs[6].stats.blind_calls, 3);
+    // Idiom 4: unbounded `while (b)` Euclidean GCD via Blind `$divmod` — fused into 1 Blind call!
+    assert_nat(&report.outputs[6], "6");
+    assert!(report.outputs[6].stats.fused_blind_hit);
+    assert_eq!(report.outputs[6].stats.blind_calls, 1);
+    assert_nat(&report.outputs[7], "21");
+    assert!(report.outputs[7].stats.fused_blind_hit);
+    assert_eq!(report.outputs[7].stats.blind_calls, 1);
 }

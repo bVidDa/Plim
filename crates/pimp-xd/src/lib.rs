@@ -313,6 +313,20 @@ program $countdown(c, one, tmp, done) {
     (tmp||one, done)
 }
 
+program $add(x, y) {
+    0=[r]
+    (x||r)
+    (y||r)
+}
+
+function $fib_add_loop(n) {
+    a, b = loop(0, 1) for (n) {
+        s = $add(a, b)
+        return b, s
+    }
+    return a
+}
+
 function $gcd(x, y) {
     a, b = loop(x, y) while (b) {
         q, r = $divmod(a, b)
@@ -331,13 +345,23 @@ function $never_halts(n) {
 
 eval $gcd(48, 18)
 eval $never_halts(500000000000)
+eval $fib_add_loop(100)
 "#;
         let script = parse_script(src).unwrap();
         let report = run_script(&script, EvalBudget::default()).unwrap();
-        assert_eq!(report.outputs.len(), 2);
+        assert_eq!(report.outputs.len(), 3);
         assert_eq!(report.outputs[0].values[0].status, pimp_eval::EvalStatus::NormalForm);
         assert_eq!(report.outputs[0].values[0].nat_value, Some(BigUint::from(6u32)));
+        assert!(report.outputs[0].stats.fused_blind_hit && report.outputs[0].stats.blind_calls == 1);
         assert_eq!(report.outputs[1].values[0].status, pimp_eval::EvalStatus::NonTerminating);
         assert_eq!(report.outputs[1].values[0].nat_value, None);
+        assert!(report.outputs[1].stats.fused_blind_hit && report.outputs[1].stats.blind_calls == 1);
+        assert_eq!(report.outputs[2].values[0].status, pimp_eval::EvalStatus::NormalForm);
+        assert_eq!(
+            report.outputs[2].values[0].nat_value,
+            Some("354224848179261915075".parse::<BigUint>().unwrap())
+        );
+        assert!(report.outputs[2].stats.fused_blind_hit && report.outputs[2].stats.blind_calls == 1);
+        assert_eq!(report.outputs[2].stats.blind_tn_calls, 1);
     }
 }

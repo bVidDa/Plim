@@ -13,7 +13,7 @@ use blind_core::Pool;
 use blind_ir::RegionIr;
 use num_bigint::BigUint;
 use pimp_codec::{encode_eid, encode_fid, encode_peid, encode_pfid, format_bridged_expr, format_expr, lower_single_output, BridgedExpr, BridgedFunc, Expr, Func, Node, NodeKind};
-use pimp_eval::{bterm_as_nat_with_pool, bterm_to_expr, compile_plan_to_pid, default_pool, eval_bridged_func_with_pool, eval_bridged_with_pool, eval_bterm_with_pool, eval_fast_plan, has_beta_redex, partial_eval_with_engine, try_fuse_expr_to_plan, try_fuse_func_to_plan, BTerm, BlindStats, BorrowedBlindRuntime, EvalBudget, EvalSession, EvalStatus, FastBlindPlan, StepSpec, SymNat};
+use pimp_eval::{bterm_as_nat_with_pool, bterm_to_expr, compile_plan_to_pid, default_pool, eval_bridged_func_with_pool, eval_bridged_with_pool, eval_bterm_with_pool, eval_fast_plan_status, has_beta_redex, partial_eval_with_engine, try_fuse_expr_to_plan, try_fuse_func_to_plan, BTerm, BlindStats, BorrowedBlindRuntime, EvalBudget, EvalSession, EvalStatus, FastBlindPlan, StepSpec, SymNat, DEFAULT_UNBOUNDED_HORIZON};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
@@ -116,7 +116,7 @@ fn prog_to_fast_plan(prog: &CompiledBlindProgram) -> FastBlindPlan {
     let mut params = vec![None; prog.width];
     for (i, &r) in prog.params.iter().enumerate() { params[r] = Some(i); }
     let consts = prog.constants.iter().map(|(r, v)| (*r, Nat::from_biguint(v.clone()))).collect();
-    FastBlindPlan::SinglePid { ir: Arc::clone(&prog.ir), params, consts, steps: StepSpec::One, outputs: prog.outputs.clone() }
+    FastBlindPlan::SinglePid { ir: Arc::clone(&prog.ir), params, consts, steps: StepSpec::One, stop_var: None, outputs: prog.outputs.clone() }
 }
 
 fn sym_nat_to_biguint(sn: &SymNat, max_bits: u64) -> Option<BigUint> {
@@ -258,11 +258,17 @@ impl XdSession {
         &mut self, plan: &FastBlindPlan, args: &[BigUint], mut stats: DualEngineStats, line: usize,
     ) -> Result<EvalOutput, XdError> {
         let mut bstats = BlindStats::default();
-        let vals = eval_fast_plan(plan, args, &mut self.pool, &mut bstats).map_err(|e| XdError::new(line, e))?;
+        let (vals, status) = eval_fast_plan_status(plan, args, &mut self.pool, &mut bstats, DEFAULT_UNBOUNDED_HORIZON)
+            .map_err(|e| XdError::new(line, e))?;
         stats.add_blind(&bstats);
         stats.fused_blind_hit = true;
         let steps = usize::try_from(stats.limb_steps + bstats.blind_calls).unwrap_or(usize::MAX);
-        Ok(EvalOutput { values: tuple_vals(vals, steps, EvalStatus::NormalForm, false), stats })
+        let values = if status == EvalStatus::NormalForm {
+            tuple_vals(vals, steps, status, false)
+        } else {
+            vals.into_iter().map(|n| EvaluatedValue { formatted: n.to_string(), nat_value: None, steps, status }).collect()
+        };
+        Ok(EvalOutput { values, stats })
     }
 
     fn try_build_func_plan(&mut self, bf: &BridgedFunc, opts: RunOptions, line: usize) -> Result<Option<FastBlindPlan>, XdError> {

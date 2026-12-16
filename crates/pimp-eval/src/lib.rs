@@ -9,6 +9,7 @@ pub mod census;
 pub mod dag;
 pub mod eval;
 pub mod limb_bridge;
+pub mod loop_fuse;
 pub mod prove_bridge;
 pub mod session;
 pub mod sym_nat;
@@ -24,8 +25,9 @@ pub use blind_bridge::{
     BorrowedBlindRuntime,
 };
 pub use blind_fuse::{
-    compile_plan_to_pid, eval_fast_plan, region_to_nodes, try_fuse_expr_to_plan,
-    try_fuse_func_to_plan, FastBlindPlan, StepSpec,
+    compile_plan_to_pid, eval_fast_plan, eval_fast_plan_status, region_to_nodes,
+    try_fuse_expr_to_plan, try_fuse_func_to_plan, FastBlindPlan, StepSpec,
+    DEFAULT_UNBOUNDED_HORIZON,
 };
 pub use census::{census_eids, census_eids_with, census_fids, census_peids, CensusReport, EquivClass};
 pub use dag::{DagEngine, DagId, DagInfo, DagNode, DagResult, DagStatus};
