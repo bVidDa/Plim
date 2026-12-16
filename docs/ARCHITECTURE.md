@@ -1,4 +1,4 @@
-# Architecture Reference (`Pimp-PLIM v0.5.0-rc2`)
+# Architecture Reference (`Pimp-PLIM v0.5.0`)
 
 **Pimp-PLIM** (`pimp-plim`, repository [`Plim`](https://github.com/bVidDa/Plim)) is organized as a strict 4-crate Rust workspace (`39` `.rs` files, all `< 500` LOC, max `489` LOC, `0` floats across `41` Rust/Python files) paired with an independent Python oracle (`python/pimp/oracle.py`) and a `9`-module Lean `4.37.0` proof suite (`lean/Pimp/`).
 

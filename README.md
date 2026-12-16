@@ -1,4 +1,4 @@
-# Pimp-PLIM (`v0.5.0-rc2`)
+# Pimp-PLIM (`v0.5.0`)
 
 **Pimp-PLIM** (PyPI: `pimp-plim`, GitHub / local repository: [`Plim`](https://github.com/bVidDa/Plim)) defines four exact, gapless, duplicate-free bijections over $\mathbb{N}$ — `eid-v1`, `fid-v1`, `peid-v1`, and `pfid-v1` (wire-frozen since `v0.1.0`) — paired with the unified `.xd` language (`program`, `function`, `loop`) bridging [**Blind-TIPL**](https://github.com/bVidDa/Blind) (`v3.0.0`) and [**Limb-TILC**](https://github.com/bVidDa/Limb) (`v1.0.0`).
 Every codec, evaluator, compiler, RPC surface, and proof runs with **zero floating-point arithmetic (`0` `f32`/`f64`)**, **zero built-in arithmetic operators**, and **pure-$\beta$ semantics without $\eta$-conversion** (`I = λv0. v0 ≠ Nat(1)`).
@@ -101,7 +101,7 @@ To switch root `Cargo.toml` between local sibling checkouts and pinned GitHub ta
 - [docs/BENCHMARKS.md](docs/BENCHMARKS.md) — Reproducible CLI demonstrations, `100k`/`1M` census runs, `pimp prove` certificates, and 4-suite `speed_parity` results.
 - [docs/BRIDGE_CONTRACT.md](docs/BRIDGE_CONTRACT.md) — `pimp-rpc-1` NDJSON protocol (`8` methods), exact wire rules, `limb-rpc-1` harmonization, and CLI `--json` schemas.
 - [docs/DEAD_ENDS.md](docs/DEAD_ENDS.md) — Documented failed optimizations and exact conditions required to reopen them.
-- [CHANGELOG.md](CHANGELOG.md) — Version history from `v0.1.0` through `v0.5.0-rc2`.
+- [CHANGELOG.md](CHANGELOG.md) — Version history from `v0.1.0` through `v0.5.0`.
 
 ## License
 

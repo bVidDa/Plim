@@ -1,6 +1,6 @@
-# End-to-End Benchmarks & Reproducible Demonstrations (`Pimp-PLIM v0.4.1`)
+# End-to-End Benchmarks & Reproducible Demonstrations (`Pimp-PLIM v0.5.0`)
 
-All demonstrations run with **zero floating-point arithmetic (`0` floats)**, **zero built-in arithmetic operators**, and exact arbitrary-precision `BigUint` / `SymNat` evaluation across the **`XdSession` 3-tier fast dispatch** (`EvalSession` + **Limb-TILC v0.9.0** `Y`-safe partial evaluation / `dag_to_nodes` / `limb-arith` / warm `TreeProver` / `golf_tree` + persistent **Blind-TIPL v2.9.1** `Pool`, `FastBlindPlan` `RegionIr` fusion & multi-call `loop` body fusion).
+All demonstrations run with **zero floating-point arithmetic (`0` floats)**, **zero built-in arithmetic operators**, and exact arbitrary-precision `BigUint` / `SymNat` evaluation across the **`XdSession` 3-tier fast dispatch** (`EvalSession` + **Limb-TILC v1.0.0** `Y`-safe partial evaluation / `dag_to_nodes` / `limb-arith` / warm `TreeProver` / `golf_tree` + persistent **Blind-TIPL v3.0.0** `Pool`, `FastBlindPlan` `RegionIr` fusion & multi-call `loop` body fusion).
 
 > **`v0.4.0–v0.4.1` Runtime, CLI/RPC & Verification Highlights:**
 > - **Warm `TreeProver` + `Limb v0.9.0` helpers (`v0.4.1`):** `EvalSession` lazily keeps a warm `limb_prove::tree::TreeProver` reused across `prove_expr_if_open` and `pimp rpc prove`; `limb_bridge.rs` delegates DAG unfolding to `limb_codec::dag_to_nodes`; `prove_bridge.rs` uses `GolfResult::link_steps()`.
@@ -18,7 +18,7 @@ cargo build --release -p pimp-cli
 
 ---
 
-## Summary Table (`Pimp-PLIM v0.4.1`)
+## Summary Table (`Pimp-PLIM v0.5.0`)
 
 | Demonstration | Command | Key Workload | Key Measured Result | Wall Time |
 |---|---|---|---|---:|

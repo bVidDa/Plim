@@ -1,4 +1,4 @@
-# Documented Dead Ends (`Pimp-PLIM v0.5.0-rc2`)
+# Documented Dead Ends (`Pimp-PLIM v0.5.0`)
 
 This log records optimizations and shortcuts that were evaluated and rejected during development of **Pimp-PLIM**. Consult this document before proposing changes to `affine.rs`, `loop_fuse.rs`, or `dag.rs`.
 

@@ -5,6 +5,15 @@ The four canonical bijections (`eid-v1`, `fid-v1`, `peid-v1`, `pfid-v1`) have re
 
 ---
 
+## [0.5.0] - 2026-12-16
+
+### Changed
+- Frozen final release **`Pimp-PLIM v0.5.0`** locked against **`Blind-TIPL v3.0.0`** and **`Limb-TILC v1.0.0`** (`Cargo.lock` refreshed, `0` manifest/clippy/`wasm32` warnings, `0` floats).
+- Verified full 7-stage release gate (`scripts/verify_all.ps1`): `124/124` Rust tests, Python oracle + `204/204` cross-oracle parity, and Lean `4.37.0` (`9/9` modules, `71/71` audited theorems, `0` `sorry`, `0` custom axioms).
+- Verified `scripts/switch_deps.ps1` clean round-trip (`-Mode github -BlindTag v3.0.0 -LimbTag v1.0.0` ↔ `-Mode local`).
+
+---
+
 ## [0.5.0-rc2] — 2026-12-16
 
 ### Changed
