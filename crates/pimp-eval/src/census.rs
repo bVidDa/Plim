@@ -340,7 +340,7 @@ fn eval_bound(
     if !expr_within_budget(expr, &budget) { return Err(MultiFidStop::Limit(EvalStatus::NodeLimit)); }
     let bound_expr = subst_env(&Term::from_expr(expr, depth), env).to_expr(base).ok_or(MultiFidStop::Limit(EvalStatus::NodeLimit))?;
     let res = session.eval_expr_fast(&bound_expr, base, budget);
-    if res.is_cycle { return Err(MultiFidStop::Cycle); }
+    if res.is_cycle || res.status == EvalStatus::Cycle { return Err(MultiFidStop::Cycle); }
     if res.status != EvalStatus::NormalForm { return Err(MultiFidStop::Limit(res.status)); }
     if !need_term { return Ok((None, res.steps)); }
     Ok((Some(Term::from_expr(&res.expr.ok_or(MultiFidStop::Limit(EvalStatus::ExpandLimit))?, base)), res.steps))

@@ -10,6 +10,7 @@ name = "pimp"
 path = "src/main.rs"
 
 [dependencies]
+limb-codec.workspace = true
 num-bigint.workspace = true
 pimp-codec.workspace = true
 pimp-eval.workspace = true

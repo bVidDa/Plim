@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Verifies all Pimp Lean 4 proof modules using the pinned local Lean 4.36.0 toolchain.
+  Verifies all Pimp-PLIM Lean 4 proof modules using the pinned local Lean 4.37.0 toolchain.
 .DESCRIPTION
   Compiles Pimp.Gamma, Pimp.Eid, Pimp.Fid, Pimp.Peid, Pimp.Format, Pimp.Semantics, Pimp.PidCompile,
   Pimp.Affine, and Pimp.Audit in dependency order, checks exit codes, verifies zero `sorryAx` and zero
@@ -13,9 +13,9 @@ param()
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
-$LeanExe = "C:\Users\bvidd\.elan\toolchains\leanprover--lean4---v4.36.0\bin\lean.exe"
+$LeanExe = "C:\Users\bvidd\.elan\toolchains\leanprover--lean4---v4.37.0\bin\lean.exe"
 if (-not (Test-Path -LiteralPath $LeanExe)) {
-    Write-Error "Pinned Lean 4.36.0 binary not found at: $LeanExe"
+    Write-Error "Pinned Lean 4.37.0 binary not found at: $LeanExe"
     exit 1
 }
 

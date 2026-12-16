@@ -318,15 +318,14 @@ pub fn prove_blind_stop(
     }
 }
 
-/// Compress a closed preorder `Limb` node tape via `limb_index::golf::golf_tree`,
-/// returning a certified [`GolfReport`] with its verified `Links.lean` witness when reduced.
+/// Compress a closed preorder `Limb` node tape via `limb_index::golf::golf_tree` with an
+/// explicit [`GolfConfig`], returning a certified [`GolfReport`] with its `Links.lean` witness.
 #[must_use]
-pub fn golf_limb_nodes(nodes: &[LimbNode], metric: Metric) -> Option<GolfReport> {
+pub fn golf_limb_nodes_with(nodes: &[LimbNode], config: &GolfConfig) -> Option<GolfReport> {
     if nodes.is_empty() {
         return None;
     }
-    let config = GolfConfig { metric, ..GolfConfig::default() };
-    let res = golf_tree(nodes, &config)?;
+    let res = golf_tree(nodes, config)?;
     let blc = format_blc(&res.best_tree).unwrap_or_default();
     let lam = format_lam(&res.best_tree);
     let steps = count_link_steps(res.link.as_deref());
@@ -344,10 +343,35 @@ pub fn golf_limb_nodes(nodes: &[LimbNode], metric: Metric) -> Option<GolfReport>
     })
 }
 
+/// Compress a closed preorder `Limb` node tape via `limb_index::golf::golf_tree`,
+/// returning a certified [`GolfReport`] with its verified `Links.lean` witness when reduced.
+#[must_use]
+pub fn golf_limb_nodes(nodes: &[LimbNode], metric: Metric) -> Option<GolfReport> {
+    let config = GolfConfig { metric, ..GolfConfig::default() };
+    golf_limb_nodes_with(nodes, &config)
+}
+
+/// Compile a Blind `PID` to pure-β `Limb` nodes and compress it with an explicit [`GolfConfig`].
+pub fn golf_pid_with(pid: &BigUint, config: &GolfConfig) -> Result<Option<GolfReport>, InteropError> {
+    let (nodes, _) = pid_to_limb_nodes(pid)?;
+    Ok(golf_limb_nodes_with(&nodes, config))
+}
+
 /// Compile a Blind `PID` to pure-β `Limb` nodes and compress it with [`golf_limb_nodes`].
 pub fn golf_pid(pid: &BigUint, metric: Metric) -> Result<Option<GolfReport>, InteropError> {
-    let (nodes, _) = pid_to_limb_nodes(pid)?;
-    Ok(golf_limb_nodes(&nodes, metric))
+    let config = GolfConfig { metric, ..GolfConfig::default() };
+    golf_pid_with(pid, &config)
+}
+
+/// Compile a bridged Pimp expression (`PEID`) to pure-β `Limb` nodes (unfolding `Nat` up to
+/// `max_nat`) and compress it with an explicit [`GolfConfig`].
+pub fn golf_peid_with(
+    be: &BridgedExpr,
+    max_nat: u64,
+    config: &GolfConfig,
+) -> Result<Option<GolfReport>, InteropError> {
+    let nodes = peid_to_limb_nodes(be, &mut NatToLimb::Unfold { max_nat })?;
+    Ok(golf_limb_nodes_with(&nodes, config))
 }
 
 /// Compile a bridged Pimp expression (`PEID`) to pure-β `Limb` nodes (unfolding `Nat` up to
@@ -357,8 +381,8 @@ pub fn golf_peid(
     max_nat: u64,
     metric: Metric,
 ) -> Result<Option<GolfReport>, InteropError> {
-    let nodes = peid_to_limb_nodes(be, &mut NatToLimb::Unfold { max_nat })?;
-    Ok(golf_limb_nodes(&nodes, metric))
+    let config = GolfConfig { metric, ..GolfConfig::default() };
+    golf_peid_with(be, max_nat, &config)
 }
 
 #[cfg(test)]

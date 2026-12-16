@@ -1,9 +1,9 @@
-# `pimp` Bridge & RPC Contract (`v0.3.0` / `pimp-rpc-1`)
+# `pimp` Bridge & RPC Contract (`Pimp-PLIM v0.4.0` / `pimp-rpc-1`)
 
-Versioned interoperability contract governing the machine-readable surfaces of **Pimp `v0.3.0`**:
+Versioned interoperability contract governing the machine-readable surfaces of **Pimp-PLIM `v0.4.0`** (GitHub / local repository: **`Plim`**, PyPI / `pip`: **`Pimp-PLIM`**), harmonized with **`limb-rpc-1`**:
 - **Persistent NDJSON RPC server:** `pimp rpc` (protocol `"pimp-rpc-1"` over `stdin`/`stdout`, **8 methods**)
-- **One-shot CLI `--json`, formal proving & compilation commands:** `--json` across CLI subcommands, `prove eid|lid|pid`, `compile-pid`, `pid-to-lid [--golf]`, `peid-to-lid [--golf]`, and `fid-to-lid`
-- **Canonical cross-engine identity:** exact `EID` / `FID` / `PEID` / `PFID` bijections bridging **Limb `v0.8.0`** (`LID` / BLC / `limb-prove`) and **Blind `v2.9.0`** (`PID` / `RegionIr` / `blind-core`)
+- **One-shot CLI `--json`, formal proving & compilation commands:** consistent `--json` across CLI subcommands (including `pid-to-lid` and `peid-to-lid` both with and without `--golf`), `prove eid|lid|pid`, `compile-pid`, `pid-to-lid [--golf]`, `peid-to-lid [--golf]`, and `fid-to-lid`
+- **Canonical cross-engine identity:** exact frozen (`v0.1.0`) `EID` / `FID` / `PEID` / `PFID` bijections bridging **Limb-TILC** (`WorldEnd/Limb`, `v0.8.0` / `v0.9.0`-ready — `LID` / BLC / `limb-prove` / `limb-arith`) and **Blind-TIPL** (`WorldEnd/Blind`, `v2.9.0+` — `PID` / `RegionIr` / `blind-core`)
 
 ---
 
@@ -61,7 +61,7 @@ Launch `pimp rpc`. Write one UTF-8 JSON request object per newline (`\n`) on `st
 {"id": 1, "ok": false, "protocol": "pimp-rpc-1", "error": {"code": "invalid_params", "message": "eval requires one of 'eid', 'lid', or 'peid'"}}
 ```
 
-### Error Codes
+### Error Codes (`pimp-rpc-1` ↔ `limb-rpc-1` Unified Set)
 | Code | Condition |
 |---|---|
 | `parse_error` | Malformed RFC-8259 JSON, trailing tokens, invalid escape/surrogate, or nesting depth `> 64`. |
@@ -69,7 +69,13 @@ Launch `pimp rpc`. Write one UTF-8 JSON request object per newline (`\n`) on `st
 | `method_not_found` | Unknown `"method"` name. |
 | `invalid_params` | `"params"` is not an object, missing required field, invalid integer/type, or unknown `op`/`kind`/`metric`. |
 | `not_found` | Requested `.xd` symbol name does not exist in `compile_pid` (`source`/`path` + `name`). |
-| `exec_error` | Codec error, `.xd` parse/compile/runtime error, Blind/Limb evaluation or prover failure, or `max_nat` limit exceeded. |
+| `internal_error` | Codec error, `.xd` parse/compile/runtime error, Blind/Limb evaluation or prover failure, or `max_nat` limit exceeded *(unified with `limb-rpc-1`, replacing `v0.3.0`'s `exec_error`)*. |
+
+### Dual Budget Parameter Aliases (`limb-rpc-1` Harmonization)
+To allow identical client payloads across `pimp-rpc-1` and `limb-rpc-1`, budget fields accept both `pimp` (`max_*`) and `limb` (short) parameter names across `eval`, `run`, `census`, and `compile_pid` (`golf`):
+- **`max_steps` / `steps`** — step budget
+- **`max_nodes` / `nodes`** — node budget
+- **`max_work` / `work`** — symbolic DAG work budget
 
 ---
 
@@ -91,16 +97,16 @@ Health check / latency probe against the warm `RpcSession`.
 ---
 
 ### 4.2 `version`
-Reports the crate version, RPC protocol ID, and frozen codec format identifiers.
+Reports the canonical ecosystem project/repository identity, crate version, RPC protocol ID, and frozen codec format identifiers.
 
 - **Params:** `{}`
-- **Result:** `{"crate_version": str, "protocol": "pimp-rpc-1", "formats": ["eid-v1", "fid-v1", "peid-v1", "pfid-v1"]}`
+- **Result:** `{"project": "Pimp-PLIM", "repository": "Plim", "crate_version": str, "protocol": "pimp-rpc-1", "formats": ["eid-v1", "fid-v1", "peid-v1", "pfid-v1"]}`
 
 ```json
 // Request
 {"id": 2, "method": "version"}
 // Response
-{"id": 2, "ok": true, "protocol": "pimp-rpc-1", "result": {"crate_version": "0.3.0", "protocol": "pimp-rpc-1", "formats": ["eid-v1", "fid-v1", "peid-v1", "pfid-v1"]}}
+{"id": 2, "ok": true, "protocol": "pimp-rpc-1", "result": {"project": "Pimp-PLIM", "repository": "Plim", "crate_version": "0.4.0", "protocol": "pimp-rpc-1", "formats": ["eid-v1", "fid-v1", "peid-v1", "pfid-v1"]}}
 ```
 
 ---
@@ -132,11 +138,12 @@ Decodes canonical `EID`, `FID`, `PEID`, or `PFID` integers and performs lossless
 
 ### 4.4 `eval`
 Evaluates a single canonical `EID`, `LID` (normal or symbolic tower mode), or bridged `PEID` using the warm `EvalSession` and persistent `Blind::Pool`.
+- **Direct `eval_lid` fast path:** `eval` with `lid` (`mode = "normal"`) invokes `EvalSession::eval_lid` directly with **zero `LID <-> EID` roundtrip**, directly leveraging `limb-arith` affine shortcuts.
 
 - **Params:**
   - Exactly one target: `eid` (int|str), `lid` (int|str), or `peid` (int|str)
-  - Optional: `context` (int|str, default `0`), `max_steps` (int|str, default `20000`), `max_nodes` (int|str, default `8192`)
-  - For `lid` only: `mode` (`"normal"` default | `"symbolic"`), `max_work` (default `16384`), `max_bits` (default `65536`)
+  - Optional: `context` (int|str, default `0`), `max_steps` / `steps` (int|str, default `20000`), `max_nodes` / `nodes` (int|str, default `8192`)
+  - For `lid` only: `mode` (`"normal"` default | `"symbolic"`), `max_work` / `work` (default `16384`), `max_bits` (default `65536`)
 - **Result:**
   - `eid`: `{"kind": "eid", "eid": str, "context": u64, "status": str, "is_cycle": bool, "steps": usize, "normal_eid": str|null, "formatted": str|null, "nat": str|null}`
   - `lid` (`mode = "normal"`): `{"kind": "lid", "mode": "normal", "lid": str, "context": u64, "status": str, "is_cycle": bool, "steps": usize, "normal_lid": str|null, "formatted": str|null}`
@@ -160,7 +167,7 @@ Parses, compiles, and executes a unified `.xd` script (inline `source` or sandbo
   - `source` (str) **or** `path` (str)
   - `enable_limb_opt` (optional bool, default `true`): toggle Stage 1 `Limb` partial evaluation
   - `persist` (optional bool, default `false`): if `false`, clears `xd.env` and `xd.fast_plans` before running while keeping the warm `Blind::Pool`, `ir_by_pid`, and `EvalSession`; if `true`, preserves top-level `$program`/`$function`/`$global` bindings across consecutive `run` calls
-  - `max_steps` (optional int|str, default `20000`), `max_nodes` (optional int|str, default `8192`)
+  - `max_steps` / `steps` (optional int|str, default `20000`), `max_nodes` / `nodes` (optional int|str, default `8192`)
 - **Result:**
   - `symbols`: array of `{"name": str, "kind": "program"|"function"|"global", "arity": u64, "assigns": usize, "outputs": usize, "fid": str|null, "eid": str|null, "pfid": str|null, "peid": str|null, "pids": [str]}`
   - `outputs`: array of `{"values": [{"formatted": str, "nat": str|null, "steps": usize, "status": str}], "stats": {"fused_blind_hit": bool, "limb_steps": u64, "limb_input_nodes": usize, "limb_output_nodes": usize, "blind_calls": u64, "blind_t1_calls": u64, "blind_tn_calls": u64, "total_logical_steps": str, "zero_shortcuts": u64}}`
@@ -183,7 +190,7 @@ Runs a parallel normal-form equivalence-class census over a contiguous ID range 
   - `start` (required int|str): inclusive start ID
   - `count` (required int|str): number of IDs to evaluate
   - `context` (optional int|str, default `0`): binder depth (for `"eid"` / `"fid"`)
-  - `max_steps` (optional int|str, default `5000`)
+  - `max_steps` / `steps` (optional int|str, default `5000`)
 - **Result:** All counts serialized as exact base-10 strings:
   `{"kind", "start", "end", "count", "normal_forms", "cycles", "step_limits", "node_limits", "expand_limits", "direct_nat_nf", "church_nat_readable", "distinct_nf_eids", "max_steps_seen", "top_classes": [{"nf_eid", "count", "min_eid", "sample_fmt"}]}`
 
@@ -197,13 +204,13 @@ Runs a parallel normal-form equivalence-class census over a contiguous ID range 
 ---
 
 ### 4.7 `compile_pid`
-Cross-compiles canonical IDs in either direction, with optional certified pure-$\beta$ `--golf` compression (`Limb::golf_tree` + `Links.lean`):
-1. **Blind/Pimp $\to$ Limb (`pid`, `peid`, or `pfid`):** compiles a Blind `PID`, bridged `PEID`, or bridged `PFID` into its canonical closed pure-$\beta$ `Limb` `LID` (plus exact BLC bitstring, formatted λ-term, node count, and width for `pid`). Setting `"golf": true` on `pid` or `peid` applies pure-$\beta$ compression under `"metric": "nodes" | "blc" | "rank"` (alias `"lid"`, default `"nodes"`).
+Cross-compiles canonical IDs in either direction using single-pass `PID -> LID` & `FID -> LID` compilation (`limb_codec::{encode, format_blc}` directly with zero redundant compilation or `EID` roundtrips), with optional certified pure-$\beta$ `--golf` compression (`Limb::golf_tree` + `Links.lean`) and configurable `GolfConfig`:
+1. **Blind/Pimp $\to$ Limb (`pid`, `peid`, or `pfid`):** compiles a Blind `PID`, bridged `PEID`, or bridged `PFID` into its canonical closed pure-$\beta$ `Limb` `LID` (plus exact BLC bitstring, formatted λ-term, node count, and width for `pid`). Setting `"golf": true` on `pid` or `peid` applies pure-$\beta$ compression under `"metric": "nodes" | "blc" | "lid" | "rank"` (default `"nodes"`), with optional `GolfConfig` overrides `max_steps`/`steps`, `max_nodes`/`nodes`, and `enable_au`.
 2. **`.xd` $\to$ Blind `PID` (`source` or `path` + `name`):** compiles a `.xd` `$program` or fusible `$function` (`FastBlindPlan`) lazily to its canonical Blind `PID`.
 
 - **Params (one of four forms):**
-  - `{"pid": int|str, "golf"?: bool (default false), "metric"?: "nodes"|"blc"|"rank"}`
-  - `{"peid": int|str, "max_nat"?: int|str (default 256), "golf"?: bool (default false), "metric"?: "nodes"|"blc"|"rank"}`
+  - `{"pid": int|str, "golf"?: bool (default false), "metric"?: "nodes"|"blc"|"lid"|"rank", "max_steps"|"steps"?: int|str, "max_nodes"|"nodes"?: int|str, "enable_au"?: bool}`
+  - `{"peid": int|str, "max_nat"?: int|str (default 256), "golf"?: bool (default false), "metric"?: "nodes"|"blc"|"lid"|"rank", "max_steps"|"steps"?: int|str, "max_nodes"|"nodes"?: int|str, "enable_au"?: bool}`
   - `{"pfid": int|str, "max_nat"?: int|str (default 256)}`
   - `{"source"|"path": str, "name": str, "enable_limb_opt"?: bool (default true)}`
 - **Result:**
@@ -229,7 +236,7 @@ Cross-compiles canonical IDs in either direction, with optional certified pure-$
 
 ---
 
-### 4.8 `prove` (New in `v0.3.0`)
+### 4.8 `prove`
 Unified formal termination / non-termination prover bridging `limb_prove::tree::prove_tree` (`BlcVerify.lean` 14 tags) and `blind_core::Pool::first_zero_until` + `prove_never_region_certificate` / Lean 4 region theorem export (19 `ProofAxiom` variants).
 
 - **Params (one of three forms):**
@@ -238,6 +245,7 @@ Unified formal termination / non-termination prover bridging `limb_prove::tree::
   - `{"pid": int|str, "init": [int|str, ...], "stop_var": usize, "horizon"?: int|str (default "1000000000")}`
 - **Result:**
   - `{"kind": "eid"|"lid"|"pid", "target": str, "verdict": "NormalForm"|"NonTerminating"|"Unknown", "backend": "limb_prove_tree"|"blind_pool"|"pimp_dag"|"direct_nat", "cert_tag": str|null, "lean_cert": str|null, "detail": str, "normal_form": str|null}`
+- **Blind `prove(pid)` Lean-certificate note:** `prove` on a Blind `pid` can return `verdict: "NonTerminating"` with `lean_cert: null` (and `cert_tag: "blind_never"`) when `Blind`'s solver certifies `StopResult::Never` using an axiom that does not yet have a Lean 4 exporter. Clients should check `verdict` for the solver certification and treat `lean_cert` as an optional standalone Lean 4 export payload.
 
 ```json
 // Request (prove Omega divergence via Limb BlcVerify.lean)
@@ -255,15 +263,15 @@ Unified formal termination / non-termination prover bridging `limb_prove::tree::
 
 ---
 
-## 5. One-Shot CLI `--json` & `v0.3.0` Commands
+## 5. One-Shot CLI `--json` & `v0.4.0` Commands
 
-The CLI shares the exact JSON serializers in `crates/pimp-cli/src/cmd_rpc.rs` and `crates/pimp-cli/src/cmd_prove.rs` so `--json` output matches `pimp rpc` payloads field-for-field:
+The CLI shares the exact JSON serializers in `crates/pimp-cli/src/cmd_rpc.rs` and `crates/pimp-cli/src/cmd_prove.rs` so `--json` output matches `pimp rpc` payloads field-for-field. In `v0.4.0`, `pimp pid-to-lid <PID> --json` and `pimp peid-to-lid <PEID> [max_nat] --json` emit JSON **both with and without `--golf`** (matching the `compile_pid` RPC schema), and `--golf` exposes full `GolfConfig` controls (`--max-steps`/`--steps`, `--max-nodes`/`--nodes`, `--au`, and `--metric nodes|blc|lid|rank`):
 
 ```text
 pimp rpc
 pimp compile-pid <script.xd> <$name>
-pimp pid-to-lid  <PID> [--golf] [--metric nodes|blc|rank] [--json]
-pimp peid-to-lid <PEID> [max_nat=256] [--golf] [--metric nodes|blc|rank] [--json]
+pimp pid-to-lid  <PID> [--golf] [--metric nodes|blc|lid|rank] [--max-steps|--steps N] [--max-nodes|--nodes N] [--au] [--json]
+pimp peid-to-lid <PEID> [max_nat=256] [--golf] [--metric nodes|blc|lid|rank] [--max-steps|--steps N] [--max-nodes|--nodes N] [--au] [--json]
 pimp fid-to-lid  <FID> [max_nat=256]
 pimp prove eid   <N> [--deep] [--json]
 pimp prove lid   <N> [--deep] [--json]

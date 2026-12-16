@@ -3,19 +3,20 @@
 
 use crate::cmd_prove::{golf_report_json, parse_metric, prove_report_json};
 use crate::json::{parse_json, to_json_string, JsonValue};
+use limb_codec::{Limits as LimbLimits, Rank as LimbRank, Status as LimbStatus};
 use num_bigint::BigUint;
 use pimp_codec::{
     decode_eid, decode_fid, decode_peid, decode_pfid, eid_to_lid, encode_eid, fid_to_limb_nodes,
     format_bridged_expr, format_bridged_func, format_expr, format_expr_js, format_func,
-    format_func_js, lid_to_eid, limb_nodes_to_pimp, peid_to_lid, pfid_to_lid, pid_to_lid,
-    pid_to_limb_nodes, BridgedExpr, Expr, NatToLimb, NodeKind, EID_FORMAT_ID, FID_FORMAT_ID,
-    PEID_FORMAT_ID, PFID_FORMAT_ID,
+    format_func_js, lid_to_eid, limb_nodes_to_pimp, peid_to_lid, pfid_to_lid, pid_to_limb_nodes,
+    BridgedExpr, NatToLimb, EID_FORMAT_ID, FID_FORMAT_ID, PEID_FORMAT_ID, PFID_FORMAT_ID,
 };
 use pimp_eval::{
     bterm_as_nat, bterm_as_nat_with_pool, bterm_to_expr, census_eids, census_fids, census_peids,
-    eval_bridged_with_pool, eval_bterm_status_with_runtime, eval_lid_symbolic, golf_peid, golf_pid,
-    prove_blind_stop, prove_eid, prove_lid, BTerm, BlindRuntime, BlindStats, BorrowedBlindRuntime,
-    CensusReport, EvalBudget, EvalSession, EvalStatus, GolfMetric,
+    eval_bridged_with_pool, eval_bterm_status_with_runtime, eval_lid_symbolic, golf_peid_with,
+    golf_pid_with, prove_blind_stop, prove_eid, prove_lid, BTerm, BlindRuntime, BlindStats,
+    BorrowedBlindRuntime, CensusReport, EvalBudget, EvalSession, EvalStatus, GolfConfig,
+    GolfMetric,
 };
 use pimp_xd::{
     load_script_with_imports, parse_script, CompiledEnv, EvalOutput, RunOptions, Script, Stmt,
@@ -42,7 +43,7 @@ pub struct PidLimbInfo { pub lid: BigUint, pub blc: String, pub lam: String, pub
 struct RpcErr { code: &'static str, msg: String }
 impl RpcErr {
     fn bad(msg: impl Into<String>) -> Self { Self { code: "invalid_params", msg: msg.into() } }
-    fn exec(msg: impl Into<String>) -> Self { Self { code: "exec_error", msg: msg.into() } }
+    fn internal(msg: impl Into<String>) -> Self { Self { code: "internal_error", msg: msg.into() } }
 }
 
 fn j_obj(pairs: Vec<(&str, JsonValue)>) -> JsonValue { JsonValue::Object(pairs.into_iter().map(|(k, v)| (k.to_owned(), v)).collect()) }
@@ -73,44 +74,46 @@ fn req_big(p: &JsonValue, k: &str) -> Result<BigUint, RpcErr> {
 fn opt_u64(p: &JsonValue, k: &str, def: u64) -> Result<u64, RpcErr> {
     match p.get(k) { None | Some(JsonValue::Null) => Ok(def), Some(v) => v.as_u64().map_err(|e| RpcErr::bad(format!("field '{k}': {e}"))) }
 }
-fn opt_usize(p: &JsonValue, k: &str, def: usize) -> Result<usize, RpcErr> {
-    usize::try_from(opt_u64(p, k, def as u64)?).map_err(|_| RpcErr::bad(format!("field '{k}' exceeds usize")))
+fn opt_u64_alias(p: &JsonValue, primary: &str, alias: &str, def: u64) -> Result<u64, RpcErr> {
+    if has_key(p, primary) { opt_u64(p, primary, def) } else { opt_u64(p, alias, def) }
+}
+fn opt_usize_alias(p: &JsonValue, primary: &str, alias: &str, def: usize) -> Result<usize, RpcErr> {
+    let k = if has_key(p, primary) { primary } else { alias };
+    usize::try_from(opt_u64_alias(p, primary, alias, def as u64)?).map_err(|_| RpcErr::bad(format!("field '{k}' exceeds usize")))
 }
 fn opt_bool(p: &JsonValue, k: &str, def: bool) -> Result<bool, RpcErr> {
     match p.get(k) { None | Some(JsonValue::Null) => Ok(def), Some(v) => v.as_bool().ok_or_else(|| RpcErr::bad(format!("field '{k}' must be bool"))) }
 }
 
-/// Format a closed `Nat`-free preorder [`Expr`] directly into a Tromp BLC bitstring.
+/// Serialize a [`PidLimbInfo`] into its canonical `pimp-rpc-1` / `--json` representation.
 #[must_use]
-pub fn expr_to_blc(expr: &Expr) -> Option<String> {
-    let (mut text, mut depths) = (String::new(), vec![0u64]);
-    for node in &expr.nodes {
-        let d = depths.pop()?.checked_add(node.k)?;
-        for _ in 0..node.k { text.push_str("00"); }
-        match node.kind {
-            NodeKind::App { .. } => { text.push_str("01"); depths.extend([d, d]); }
-            NodeKind::Var(v) if v < d => { for _ in v..d { text.push('1'); } text.push('0'); }
-            NodeKind::Var(_) | NodeKind::Nat(_) => return None,
-        }
-    }
-    depths.is_empty().then_some(text)
+pub fn pid_limb_info_json(pid: &BigUint, info: &PidLimbInfo) -> JsonValue {
+    j_obj(vec![
+        ("kind", j_str("pid")), ("pid", JsonValue::biguint_str(pid)), ("lid", JsonValue::biguint_str(&info.lid)),
+        ("blc", j_str(&info.blc)), ("lam", j_str(&info.lam)), ("nodes", j_usize(info.nodes)), ("width", j_usize(info.width)),
+    ])
 }
 
 /// Compile a Blind `PID` (`>= 1`) into its canonical Limb `LID`, BLC bitstring, and λ-term.
 pub fn compile_pid_to_limb(pid: &BigUint) -> Result<PidLimbInfo, String> {
     let (limb_nodes, width) = pid_to_limb_nodes(pid).map_err(|e| e.to_string())?;
-    let (nodes, expr) = (limb_nodes.len(), limb_nodes_to_pimp(&limb_nodes));
-    let lid = pid_to_lid(pid).map_err(|e| e.to_string())?.to_biguint();
-    let blc = expr_to_blc(&expr).ok_or_else(|| "failed to format BLC bitstring".to_owned())?;
-    Ok(PidLimbInfo { lid, blc, lam: format_expr(&expr, 0), nodes, width })
+    let lid = limb_codec::encode(&limb_nodes, 0).ok_or_else(|| format!("failed to encode LID for PID {pid}"))?.to_biguint();
+    let blc = limb_codec::format_blc(&limb_nodes).ok_or_else(|| "failed to format BLC bitstring".to_owned())?;
+    let lam = format_expr(&limb_nodes_to_pimp(&limb_nodes), 0);
+    Ok(PidLimbInfo { lid, blc, lam, nodes: limb_nodes.len(), width })
 }
 
 /// Compile a Pimp `FID` into its canonical closed Limb `LID`.
 pub fn fid_to_lid_big(fid: &BigUint, max_nat: u64) -> Result<BigUint, String> {
     let func = decode_fid(fid, 0).map_err(|e| e.to_string())?;
     let limb_nodes = fid_to_limb_nodes(&func, 0, &mut NatToLimb::Unfold { max_nat }).map_err(|e| e.to_string())?;
-    let eid = encode_eid(&limb_nodes_to_pimp(&limb_nodes), 0).map_err(|e| e.to_string())?;
-    Ok(eid_to_lid(&eid, 0, &mut NatToLimb::Reject).map_err(|e| e.to_string())?.to_biguint())
+    Ok(limb_codec::encode(&limb_nodes, 0).ok_or_else(|| format!("failed to encode LID for FID {fid}"))?.to_biguint())
+}
+
+fn decode_and_format(rank: &LimbRank, ctx: u64) -> Option<String> {
+    let mut nodes = Vec::new();
+    rank.decode(ctx, &mut nodes)?;
+    Some(format_expr(&limb_nodes_to_pimp(&nodes), ctx))
 }
 
 /// Canonical string name for an evaluation status.
@@ -210,56 +213,63 @@ fn blind_stats_json(s: &BlindStats) -> JsonValue {
 }
 
 fn load_source_or_path(p: &JsonValue) -> Result<Script, RpcErr> {
-    if let Some(src) = p.get("source").and_then(JsonValue::as_str) { parse_script(src).map_err(|e| RpcErr::exec(e.to_string())) }
-    else if let Some(path) = p.get("path").and_then(JsonValue::as_str) { load_script_with_imports(Path::new(path)).map_err(|e| RpcErr::exec(e.to_string())) }
+    if let Some(src) = p.get("source").and_then(JsonValue::as_str) { parse_script(src).map_err(|e| RpcErr::internal(e.to_string())) }
+    else if let Some(path) = p.get("path").and_then(JsonValue::as_str) { load_script_with_imports(Path::new(path)).map_err(|e| RpcErr::internal(e.to_string())) }
     else { Err(RpcErr::bad("expected string 'source' or 'path'")) }
 }
 
 fn rpc_codec(p: &JsonValue) -> Result<JsonValue, RpcErr> {
     let (op, id, ctx, max_nat) = (req_str(p, "op")?, req_big(p, "id")?, opt_u64(p, "context", 0)?, opt_u64(p, "max_nat", 256)?);
-    let exec = |e: pimp_codec::CodecError| RpcErr::exec(e.to_string());
+    let fail = |e: pimp_codec::CodecError| RpcErr::internal(e.to_string());
     match op {
         "decode_eid" => {
-            let e = decode_eid(&id, ctx).map_err(exec)?;
+            let e = decode_eid(&id, ctx).map_err(fail)?;
             Ok(j_obj(vec![("op", j_str(op)), ("id", JsonValue::biguint_str(&id)), ("context", j_u64(ctx)), ("formatted", j_str(format_expr(&e, ctx))), ("js", j_str(format_expr_js(&e, ctx))), ("nodes", j_usize(e.nodes.len()))]))
         }
         "decode_fid" => {
-            let f = decode_fid(&id, ctx).map_err(exec)?;
+            let f = decode_fid(&id, ctx).map_err(fail)?;
             Ok(j_obj(vec![("op", j_str(op)), ("id", JsonValue::biguint_str(&id)), ("context", j_u64(ctx)), ("arity", j_u64(f.arity)), ("assigns", j_usize(f.assigns.len())), ("outputs", j_usize(f.returns.len())), ("formatted", j_str(format_func(&f, ctx))), ("js", j_str(format_func_js(&f, ctx)))]))
         }
         "decode_peid" => {
-            let be = decode_peid(&id).map_err(exec)?;
+            let be = decode_peid(&id).map_err(fail)?;
             Ok(j_obj(vec![("op", j_str(op)), ("id", JsonValue::biguint_str(&id)), ("pids", j_bigs(&be.pids)), ("nodes", j_usize(be.expr.nodes.len())), ("formatted", j_str(format_bridged_expr(&be)))]))
         }
         "decode_pfid" => {
-            let bf = decode_pfid(&id).map_err(exec)?;
+            let bf = decode_pfid(&id).map_err(fail)?;
             Ok(j_obj(vec![("op", j_str(op)), ("id", JsonValue::biguint_str(&id)), ("pids", j_bigs(&bf.pids)), ("arity", j_u64(bf.func.arity)), ("assigns", j_usize(bf.func.assigns.len())), ("outputs", j_usize(bf.func.returns.len())), ("formatted", j_str(format_bridged_func(&bf)))]))
         }
         "eid_to_lid" => {
-            let rank = eid_to_lid(&id, ctx, &mut NatToLimb::Unfold { max_nat }).map_err(|e| RpcErr::exec(e.to_string()))?;
+            let rank = eid_to_lid(&id, ctx, &mut NatToLimb::Unfold { max_nat }).map_err(|e| RpcErr::internal(e.to_string()))?;
             Ok(j_obj(vec![("op", j_str(op)), ("eid", JsonValue::biguint_str(&id)), ("context", j_u64(ctx)), ("lid", JsonValue::biguint_str(&rank.to_biguint()))]))
         }
         "lid_to_eid" => {
-            let eid = lid_to_eid(&id.clone().into(), ctx).map_err(|e| RpcErr::exec(e.to_string()))?;
-            let expr = decode_eid(&eid, ctx).map_err(exec)?;
+            let eid = lid_to_eid(&id.clone().into(), ctx).map_err(|e| RpcErr::internal(e.to_string()))?;
+            let expr = decode_eid(&eid, ctx).map_err(fail)?;
             Ok(j_obj(vec![("op", j_str(op)), ("lid", JsonValue::biguint_str(&id)), ("context", j_u64(ctx)), ("eid", JsonValue::biguint_str(&eid)), ("formatted", j_str(format_expr(&expr, ctx)))]))
         }
         _ => Err(RpcErr::bad(format!("unknown codec op '{op}'"))),
     }
 }
 
+fn budget_from(p: &JsonValue, def_steps: usize, def_nodes: usize) -> Result<EvalBudget, RpcErr> {
+    Ok(EvalBudget {
+        max_steps: opt_usize_alias(p, "max_steps", "steps", def_steps)?,
+        max_nodes: opt_usize_alias(p, "max_nodes", "nodes", def_nodes)?,
+        ..EvalBudget::default()
+    })
+}
+
 fn rpc_eval(session: &mut RpcSession, p: &JsonValue) -> Result<JsonValue, RpcErr> {
-    let ctx = opt_u64(p, "context", 0)?;
-    let budget = EvalBudget { max_steps: opt_usize(p, "max_steps", 20_000)?, max_nodes: opt_usize(p, "max_nodes", 8_192)?, ..EvalBudget::default() };
+    let (ctx, budget) = (opt_u64(p, "context", 0)?, budget_from(p, 20_000, 8_192)?);
     if has_key(p, "eid") {
         let eid = req_big(p, "eid")?;
-        return eval_eid_json(&mut session.xd.eval, &eid, ctx, budget).map_err(RpcErr::exec);
+        return eval_eid_json(&mut session.xd.eval, &eid, ctx, budget).map_err(RpcErr::internal);
     }
     if has_key(p, "lid") {
         let lid = req_big(p, "lid")?;
         if p.get("mode").and_then(JsonValue::as_str) == Some("symbolic") {
-            let sym = eval_lid_symbolic(&lid, opt_usize(p, "max_work", 16_384)?, opt_u64(p, "max_bits", 65_536)?)
-                .ok_or_else(|| RpcErr::exec(format!("symbolic analysis failed for LID {lid}")))?;
+            let sym = eval_lid_symbolic(&lid, opt_usize_alias(p, "max_work", "work", 16_384)?, opt_u64(p, "max_bits", 65_536)?)
+                .ok_or_else(|| RpcErr::internal(format!("symbolic analysis failed for LID {lid}")))?;
             return Ok(j_obj(vec![
                 ("kind", j_str("lid")), ("mode", j_str("symbolic")), ("lid", JsonValue::biguint_str(&lid)),
                 ("is_church", JsonValue::Bool(sym.is_church)), ("label", j_str(sym.label)),
@@ -268,35 +278,38 @@ fn rpc_eval(session: &mut RpcSession, p: &JsonValue) -> Result<JsonValue, RpcErr
                 ("mod_1000", j_opt_u64(sym.mod_1000)), ("work", j_usize(sym.work)),
             ]));
         }
-        let eid = lid_to_eid(&lid.clone().into(), ctx).map_err(|e| RpcErr::exec(e.to_string()))?;
-        let res = session.xd.eval.eval_eid_fast(&eid, ctx, budget).map_err(|e| RpcErr::exec(e.to_string()))?;
-        let (nf_lid, fmt) = if res.status == EvalStatus::NormalForm && !res.is_cycle {
-            if let Some(nf) = &res.expr {
-                let nf_eid = encode_eid(nf, ctx).map_err(|e| RpcErr::exec(e.to_string()))?;
-                let rank = eid_to_lid(&nf_eid, ctx, &mut NatToLimb::Reject).map_err(|e| RpcErr::exec(e.to_string()))?;
-                (Some(rank.to_biguint()), Some(format_expr(nf, ctx)))
-            } else { (None, None) }
-        } else { (None, None) };
+        let limits = LimbLimits { context: ctx, steps: budget.max_steps as u64, nodes: budget.max_nodes as u64 };
+        let row = session.xd.eval.eval_lid(&LimbRank::from(lid.clone()), limits)
+            .ok_or_else(|| RpcErr::internal(format!("failed to decode LID {lid}")))?;
+        let (status, is_cycle, nf_lid, fmt) = match row.status {
+            LimbStatus::Normal => (
+                "NormalForm", false,
+                row.rank.as_ref().map(LimbRank::to_biguint),
+                row.rank.as_ref().and_then(|r| decode_and_format(r, ctx)),
+            ),
+            LimbStatus::Cycle => ("Cycle", true, None, None),
+            LimbStatus::Steps => ("StepLimit", false, None, None),
+            LimbStatus::Nodes => ("NodeLimit", false, None, None),
+        };
         return Ok(j_obj(vec![
             ("kind", j_str("lid")), ("mode", j_str("normal")), ("lid", JsonValue::biguint_str(&lid)),
-            ("context", j_u64(ctx)), ("status", j_str(status_name(res.status, res.is_cycle))),
-            ("is_cycle", JsonValue::Bool(res.is_cycle)), ("steps", j_usize(res.steps)),
-            ("normal_lid", j_opt_big(nf_lid.as_ref())), ("formatted", j_opt_str(fmt)),
+            ("context", j_u64(ctx)), ("status", j_str(status)), ("is_cycle", JsonValue::Bool(is_cycle)),
+            ("steps", j_u64(row.steps)), ("normal_lid", j_opt_big(nf_lid.as_ref())), ("formatted", j_opt_str(fmt)),
         ]));
     }
     if has_key(p, "peid") {
         let peid = req_big(p, "peid")?;
-        let be = decode_peid(&peid).map_err(|e| RpcErr::exec(e.to_string()))?;
+        let be = decode_peid(&peid).map_err(|e| RpcErr::internal(e.to_string()))?;
         let (term, status, bstats, nat) = if be.pids.is_empty() || be.pids.iter().all(|pid| session.xd.ir_by_pid.contains_key(pid)) {
             let irs: Vec<_> = be.pids.iter().map(|pid| session.xd.ir_by_pid[pid].clone()).collect();
             let mut rt = BorrowedBlindRuntime::new(&mut session.xd.pool, &be.pids, &irs);
-            let (t, st) = eval_bridged_with_pool(&be.expr, &mut rt, budget).map_err(RpcErr::exec)?;
+            let (t, st) = eval_bridged_with_pool(&be.expr, &mut rt, budget).map_err(RpcErr::internal)?;
             let n = (st == EvalStatus::NormalForm).then(|| bterm_as_nat_with_pool(&t, &mut rt, budget)).flatten();
             (t, st, rt.stats, n)
         } else {
-            let mut rt = BlindRuntime::new(&be.pids).map_err(RpcErr::exec)?;
-            let bt = BTerm::from_expr(&be.expr, rt.len()).map_err(RpcErr::exec)?;
-            let (t, st) = eval_bterm_status_with_runtime(bt, &mut rt, budget).map_err(RpcErr::exec)?;
+            let mut rt = BlindRuntime::new(&be.pids).map_err(RpcErr::internal)?;
+            let bt = BTerm::from_expr(&be.expr, rt.len()).map_err(RpcErr::internal)?;
+            let (t, st) = eval_bterm_status_with_runtime(bt, &mut rt, budget).map_err(RpcErr::internal)?;
             let n = (st == EvalStatus::NormalForm).then(|| bterm_as_nat(&t, &mut rt, budget)).flatten();
             (t, st, rt.stats, n)
         };
@@ -315,19 +328,16 @@ fn rpc_eval(session: &mut RpcSession, p: &JsonValue) -> Result<JsonValue, RpcErr
 
 fn rpc_run(session: &mut RpcSession, p: &JsonValue) -> Result<JsonValue, RpcErr> {
     let script = load_source_or_path(p)?;
-    let opts = RunOptions {
-        budget: EvalBudget { max_steps: opt_usize(p, "max_steps", 20_000)?, max_nodes: opt_usize(p, "max_nodes", 8_192)?, ..EvalBudget::default() },
-        enable_limb_opt: opt_bool(p, "enable_limb_opt", true)?,
-    };
+    let opts = RunOptions { budget: budget_from(p, 20_000, 8_192)?, enable_limb_opt: opt_bool(p, "enable_limb_opt", true)? };
     if !opt_bool(p, "persist", false)? { session.reset_script_env(); }
-    let (syms, outs) = session.xd.exec_script(&script, opts).map_err(|e| RpcErr::exec(e.to_string()))?;
+    let (syms, outs) = session.xd.exec_script(&script, opts).map_err(|e| RpcErr::internal(e.to_string()))?;
     Ok(run_report_json(&syms, &outs))
 }
 
 fn rpc_census(p: &JsonValue) -> Result<JsonValue, RpcErr> {
     let (kind, start) = (req_str(p, "kind")?, req_big(p, "start")?);
     let count = p.get("count").ok_or_else(|| RpcErr::bad("missing integer field 'count'"))?.as_u64().map_err(|e| RpcErr::bad(format!("field 'count': {e}")))?;
-    let (ctx, budget) = (opt_u64(p, "context", 0)?, EvalBudget { max_steps: opt_usize(p, "max_steps", 5_000)?, ..EvalBudget::default() });
+    let (ctx, budget) = (opt_u64(p, "context", 0)?, budget_from(p, 5_000, EvalBudget::default().max_nodes)?);
     let rep = match kind {
         "eid" => census_eids(&start, count, ctx, budget),
         "fid" => census_fids(&start, count, ctx, budget),
@@ -340,7 +350,7 @@ fn rpc_census(p: &JsonValue) -> Result<JsonValue, RpcErr> {
 fn rpc_prove(session: &mut RpcSession, p: &JsonValue) -> Result<JsonValue, RpcErr> {
     if has_key(p, "eid") {
         let (eid, deep) = (req_big(p, "eid")?, opt_bool(p, "deep", false)?);
-        let rep = prove_eid(&eid, deep).map_err(|e| RpcErr::exec(e.to_string()))?;
+        let rep = prove_eid(&eid, deep).map_err(|e| RpcErr::internal(e.to_string()))?;
         return Ok(prove_report_json("eid", &eid.to_string(), &rep));
     }
     if has_key(p, "lid") {
@@ -354,7 +364,7 @@ fn rpc_prove(session: &mut RpcSession, p: &JsonValue) -> Result<JsonValue, RpcEr
         let sv = p.get("stop_var").ok_or_else(|| RpcErr::bad("missing integer field 'stop_var'"))?.as_u64().map_err(|e| RpcErr::bad(format!("field 'stop_var': {e}")))?;
         let stop_var = usize::try_from(sv).map_err(|_| RpcErr::bad("field 'stop_var' exceeds usize"))?;
         let horizon = match p.get("horizon") { None | Some(JsonValue::Null) => BigUint::from(1_000_000_000u64), Some(v) => v.as_biguint().map_err(|e| RpcErr::bad(format!("field 'horizon': {e}")))? };
-        let rep = prove_blind_stop(&pid, &init, stop_var, &horizon, &mut session.xd.pool).map_err(RpcErr::exec)?;
+        let rep = prove_blind_stop(&pid, &init, stop_var, &horizon, &mut session.xd.pool).map_err(RpcErr::internal)?;
         return Ok(prove_report_json("pid", &pid.to_string(), &rep));
     }
     Err(RpcErr::bad("prove requires one of 'eid', 'lid', or 'pid'"))
@@ -366,32 +376,37 @@ fn rpc_compile_pid(session: &mut RpcSession, p: &JsonValue) -> Result<JsonValue,
         None | Some(JsonValue::Null) => GolfMetric::Nodes,
         Some(v) => parse_metric(v.as_str().ok_or_else(|| RpcErr::bad("field 'metric' must be string"))?).map_err(RpcErr::bad)?,
     };
+    let def_cfg = GolfConfig::default();
+    let golf_cfg = GolfConfig {
+        metric,
+        max_steps: opt_usize_alias(p, "max_steps", "steps", def_cfg.max_steps)?,
+        max_nodes: opt_usize_alias(p, "max_nodes", "nodes", def_cfg.max_nodes)?,
+        enable_au: opt_bool(p, "enable_au", def_cfg.enable_au)?,
+        ..def_cfg
+    };
     if has_key(p, "pid") {
         let pid = req_big(p, "pid")?;
         if golf {
-            let rep = golf_pid(&pid, metric).map_err(|e| RpcErr::exec(e.to_string()))?.ok_or_else(|| RpcErr::exec(format!("golf returned no result for PID {pid}")))?;
+            let rep = golf_pid_with(&pid, &golf_cfg).map_err(|e| RpcErr::internal(e.to_string()))?.ok_or_else(|| RpcErr::internal(format!("golf returned no result for PID {pid}")))?;
             return Ok(golf_report_json("pid", &pid, &rep));
         }
-        let info = compile_pid_to_limb(&pid).map_err(RpcErr::exec)?;
-        return Ok(j_obj(vec![
-            ("kind", j_str("pid")), ("pid", JsonValue::biguint_str(&pid)), ("lid", JsonValue::biguint_str(&info.lid)),
-            ("blc", j_str(info.blc)), ("lam", j_str(info.lam)), ("nodes", j_usize(info.nodes)), ("width", j_usize(info.width)),
-        ]));
+        let info = compile_pid_to_limb(&pid).map_err(RpcErr::internal)?;
+        return Ok(pid_limb_info_json(&pid, &info));
     }
     if has_key(p, "peid") {
         let peid = req_big(p, "peid")?;
-        let be = decode_peid(&peid).map_err(|e| RpcErr::exec(e.to_string()))?;
+        let be = decode_peid(&peid).map_err(|e| RpcErr::internal(e.to_string()))?;
         if golf {
-            let rep = golf_peid(&be, max_nat, metric).map_err(|e| RpcErr::exec(e.to_string()))?.ok_or_else(|| RpcErr::exec(format!("golf returned no result for PEID {peid}")))?;
+            let rep = golf_peid_with(&be, max_nat, &golf_cfg).map_err(|e| RpcErr::internal(e.to_string()))?.ok_or_else(|| RpcErr::internal(format!("golf returned no result for PEID {peid}")))?;
             return Ok(golf_report_json("peid", &peid, &rep));
         }
-        let rank = peid_to_lid(&be, &mut NatToLimb::Unfold { max_nat }).map_err(|e| RpcErr::exec(e.to_string()))?;
+        let rank = peid_to_lid(&be, &mut NatToLimb::Unfold { max_nat }).map_err(|e| RpcErr::internal(e.to_string()))?;
         return Ok(j_obj(vec![("kind", j_str("peid")), ("peid", JsonValue::biguint_str(&peid)), ("lid", JsonValue::biguint_str(&rank.to_biguint()))]));
     }
     if has_key(p, "pfid") {
         let pfid = req_big(p, "pfid")?;
-        let bf = decode_pfid(&pfid).map_err(|e| RpcErr::exec(e.to_string()))?;
-        let rank = pfid_to_lid(&bf, &mut NatToLimb::Unfold { max_nat }).map_err(|e| RpcErr::exec(e.to_string()))?;
+        let bf = decode_pfid(&pfid).map_err(|e| RpcErr::internal(e.to_string()))?;
+        let rank = pfid_to_lid(&bf, &mut NatToLimb::Unfold { max_nat }).map_err(|e| RpcErr::internal(e.to_string()))?;
         return Ok(j_obj(vec![("kind", j_str("pfid")), ("pfid", JsonValue::biguint_str(&pfid)), ("lid", JsonValue::biguint_str(&rank.to_biguint()))]));
     }
     if p.get("source").is_some() || p.get("path").is_some() {
@@ -399,9 +414,9 @@ fn rpc_compile_pid(session: &mut RpcSession, p: &JsonValue) -> Result<JsonValue,
         let defs = Script { stmts: script.stmts.into_iter().filter(|s| !matches!(s, Stmt::Eval { .. })).collect() };
         let opts = RunOptions { budget: EvalBudget::default(), enable_limb_opt: opt_bool(p, "enable_limb_opt", true)? };
         session.reset_script_env();
-        session.xd.exec_script(&defs, opts).map_err(|e| RpcErr::exec(e.to_string()))?;
+        session.xd.exec_script(&defs, opts).map_err(|e| RpcErr::internal(e.to_string()))?;
         if !session.xd.env.has_symbol(name) { return Err(RpcErr { code: "not_found", msg: format!("symbol '{name}' not found") }); }
-        let pid = session.xd.compile_function_to_pid(name).map_err(|e| RpcErr::exec(e.to_string()))?;
+        let pid = session.xd.compile_function_to_pid(name).map_err(|e| RpcErr::internal(e.to_string()))?;
         return Ok(j_obj(vec![("kind", j_str("xd")), ("name", j_str(name)), ("fusible", JsonValue::Bool(pid.is_some())), ("pid", j_opt_big(pid.as_ref()))]));
     }
     Err(RpcErr::bad("compile_pid requires 'pid', 'peid', 'pfid', or ('source'|'path') + 'name'"))
@@ -423,6 +438,7 @@ pub fn handle_rpc_line(session: &mut RpcSession, line: &str) -> String {
     let outcome = match method {
         "ping" => Ok(j_obj(vec![("pong", JsonValue::Bool(true))])),
         "version" => Ok(j_obj(vec![
+            ("project", j_str("Pimp-PLIM")), ("repository", j_str("Plim")),
             ("crate_version", j_str(env!("CARGO_PKG_VERSION"))), ("protocol", j_str(PROTOCOL)),
             ("formats", JsonValue::Array(vec![j_str(EID_FORMAT_ID), j_str(FID_FORMAT_ID), j_str(PEID_FORMAT_ID), j_str(PFID_FORMAT_ID)])),
         ])),

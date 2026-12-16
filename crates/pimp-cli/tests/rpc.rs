@@ -1,4 +1,4 @@
-//! End-to-end integration tests for `pimp-rpc-1` NDJSON stdio server and v0.2.0 / v0.3.0 CLI commands.
+//! End-to-end integration tests for `pimp-rpc-1` NDJSON stdio server and v0.2.0–v0.4.0 CLI commands.
 
 #[allow(dead_code)]
 #[path = "../src/json.rs"]
@@ -309,4 +309,94 @@ fn cli_v03_prove_golf_and_symbolic_lid() {
     assert!(sym.contains("size_rank"));
     assert!(sym.contains("mod_7     = 2"));
     assert!(sym.contains("mod_1000  = 936"));
+}
+
+#[test]
+fn cli_v04_json_without_golf_and_budget_flags() {
+    let p3065 = parse_json(run_cli(&["pid-to-lid", "3065", "--json"]).trim()).unwrap();
+    assert_eq!(p3065.get("kind").and_then(JsonValue::as_str), Some("pid"));
+    assert_eq!(p3065.get("pid").and_then(JsonValue::as_str), Some("3065"));
+    assert_eq!(p3065.get("nodes").unwrap().as_u64().unwrap(), 19);
+    assert_eq!(p3065.get("width").unwrap().as_u64().unwrap(), 3);
+    let blc = p3065.get("blc").and_then(JsonValue::as_str).unwrap();
+    assert!(!blc.is_empty() && blc.bytes().all(|b| b == b'0' || b == b'1'));
+    assert!(p3065.get("lid").and_then(JsonValue::as_str).is_some_and(|s| !s.is_empty()));
+    assert!(p3065.get("lam").and_then(JsonValue::as_str).is_some_and(|s| s.contains('λ')));
+
+    let pe1 = parse_json(run_cli(&["peid-to-lid", "1", "--json"]).trim()).unwrap();
+    assert_eq!(pe1.get("kind").and_then(JsonValue::as_str), Some("peid"));
+    assert_eq!(pe1.get("peid").and_then(JsonValue::as_str), Some("1"));
+    assert!(pe1.get("lid").and_then(JsonValue::as_str).is_some_and(|s| !s.is_empty()));
+
+    let rpc_match = run_rpc_batch(&[
+        r#"{"id":1,"method":"compile_pid","params":{"pid":"3065"}}"#.to_owned(),
+        r#"{"id":2,"method":"compile_pid","params":{"peid":"1"}}"#.to_owned(),
+    ]);
+    assert_eq!(rpc_match[0].get("result").unwrap(), &p3065);
+    assert_eq!(rpc_match[1].get("result").unwrap(), &pe1);
+
+    let g = parse_json(
+        run_cli(&["pid-to-lid", "19", "--golf", "--max-steps", "128", "--max-nodes", "2048", "--au", "--json"]).trim(),
+    ).unwrap();
+    assert_eq!(g.get("kind").and_then(JsonValue::as_str), Some("pid"));
+    assert_eq!(g.get("id").and_then(JsonValue::as_str), Some("19"));
+    assert!(g.get("after_nodes").unwrap().as_u64().unwrap() <= g.get("before_nodes").unwrap().as_u64().unwrap());
+    assert!(g.get("compressed_lid").and_then(JsonValue::as_str).is_some_and(|s| !s.is_empty()));
+}
+
+#[test]
+fn rpc_v04_version_eval_lid_aliases_golf_and_internal_error() {
+    let reqs = vec![
+        r#"{"id":1,"method":"version"}"#.to_owned(),
+        r#"{"id":2,"method":"eval","params":{"lid":0}}"#.to_owned(),
+        r#"{"id":3,"method":"eval","params":{"lid":"441"}}"#.to_owned(),
+        r#"{"id":4,"method":"eval","params":{"lid":0,"steps":500,"nodes":1024}}"#.to_owned(),
+        r#"{"id":5,"method":"eval","params":{"lid":"49893849","mode":"symbolic","work":8192}}"#.to_owned(),
+        r#"{"id":6,"method":"compile_pid","params":{"pid":"19","golf":true,"metric":"rank","steps":128,"nodes":2048,"enable_au":true}}"#.to_owned(),
+        r#"{"id":7,"method":"compile_pid","params":{"pid":"0"}}"#.to_owned(),
+        r#"{"id":8,"method":"prove","params":{"pid":"0","init":[0],"stop_var":0}}"#.to_owned(),
+        r#"{"id":9,"method":"census","params":{"kind":"eid","start":0,"count":10,"steps":500,"nodes":1024}}"#.to_owned(),
+    ];
+    let resps = run_rpc_batch(&reqs);
+    assert_eq!(resps.len(), reqs.len());
+
+    let ver = resps[0].get("result").unwrap();
+    assert_eq!(ver.get("project").and_then(JsonValue::as_str), Some("Pimp-PLIM"));
+    assert_eq!(ver.get("repository").and_then(JsonValue::as_str), Some("Plim"));
+    assert_eq!(ver.get("crate_version").and_then(JsonValue::as_str), Some("0.4.0"));
+    let JsonValue::Array(fmts) = ver.get("formats").unwrap() else { panic!("formats") };
+    assert_eq!(fmts.len(), 4);
+
+    let r1 = resps[1].get("result").unwrap();
+    assert_eq!(r1.get("status").and_then(JsonValue::as_str), Some("NormalForm"));
+    assert_eq!(r1.get("is_cycle").and_then(JsonValue::as_bool), Some(false));
+    assert_eq!(r1.get("normal_lid").and_then(JsonValue::as_str), Some("0"));
+    assert!(r1.get("formatted").and_then(JsonValue::as_str).is_some_and(|s| s.contains('λ')));
+
+    let r2 = resps[2].get("result").unwrap();
+    assert_eq!(r2.get("status").and_then(JsonValue::as_str), Some("Cycle"));
+    assert_eq!(r2.get("is_cycle").and_then(JsonValue::as_bool), Some(true));
+    assert_eq!(r2.get("normal_lid"), Some(&JsonValue::Null));
+    assert_eq!(r2.get("formatted"), Some(&JsonValue::Null));
+
+    let r3 = resps[3].get("result").unwrap();
+    assert_eq!(r3.get("status").and_then(JsonValue::as_str), Some("NormalForm"));
+    assert_eq!(r3.get("normal_lid").and_then(JsonValue::as_str), Some("0"));
+
+    let r4 = resps[4].get("result").unwrap();
+    assert_eq!(r4.get("is_church").and_then(JsonValue::as_bool), Some(true));
+    assert_eq!(r4.get("mod_7").unwrap().as_u64().unwrap(), 2);
+    assert_eq!(r4.get("mod_1000").unwrap().as_u64().unwrap(), 936);
+
+    let r5 = resps[5].get("result").unwrap();
+    assert_eq!(r5.get("kind").and_then(JsonValue::as_str), Some("pid"));
+    assert_eq!(r5.get("id").and_then(JsonValue::as_str), Some("19"));
+    assert!(r5.get("compressed_lid").and_then(JsonValue::as_str).is_some_and(|s| !s.is_empty()));
+
+    for idx in [6, 7] {
+        assert_eq!(resps[idx].get("ok").and_then(JsonValue::as_bool), Some(false));
+        assert_eq!(resps[idx].get("error").unwrap().get("code").and_then(JsonValue::as_str), Some("internal_error"));
+    }
+    assert_eq!(resps[8].get("ok").and_then(JsonValue::as_bool), Some(true));
+    assert_eq!(resps[8].get("result").unwrap().get("count").and_then(JsonValue::as_str), Some("10"));
 }

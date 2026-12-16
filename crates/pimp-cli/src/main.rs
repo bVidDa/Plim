@@ -1,4 +1,4 @@
-//! Command-line interface for Pimp (`v0.3.0`).
+//! Command-line interface for Pimp-PLIM (`v0.4.0`).
 
 mod cmd_prove;
 mod cmd_rpc;
@@ -21,7 +21,7 @@ use std::process;
 
 pub(crate) fn usage() -> ! {
     eprintln!(
-        "pimp v{} — canonical functional language (eid-v1 / fid-v1 / peid-v1 / pfid-v1)\n\
+        "pimp v{} — Pimp-PLIM canonical functional language (eid-v1 / fid-v1 / peid-v1 / pfid-v1)\n\
          \n\
          Usage:\n\
            pimp decode-eid <N> [context=0]\n\
@@ -30,8 +30,8 @@ pub(crate) fn usage() -> ! {
            pimp decode-pfid <N>\n\
            pimp eid-to-lid <N> [max_nat=256]\n\
            pimp lid-to-eid <N>\n\
-           pimp pid-to-lid <PID> [--golf] [--metric nodes|blc|rank] [--json]\n\
-           pimp peid-to-lid <PEID> [max_nat=256] [--golf] [--metric nodes|blc|rank] [--json]\n\
+           pimp pid-to-lid <PID> [--golf] [--metric nodes|blc|rank] [--max-steps N] [--max-nodes N] [--au] [--json]\n\
+           pimp peid-to-lid <PEID> [max_nat=256] [--golf] [--metric nodes|blc|rank] [--max-steps N] [--max-nodes N] [--au] [--json]\n\
            pimp fid-to-lid <FID> [max_nat=256]\n\
            pimp compile-pid <script.xd> <$name>\n\
            pimp symbolic-lid <N>\n\

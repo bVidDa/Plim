@@ -41,10 +41,12 @@ pub use limb_bridge::{
     partial_eval_dag_with_limb, partial_eval_with_engine, partial_eval_with_limb,
     PartialEvalStats, SymbolicTowerResult,
 };
+pub use limb_index::golf::GolfConfig;
 pub use limb_index::Metric as GolfMetric;
 pub use prove_bridge::{
-    golf_limb_nodes, golf_peid, golf_pid, prove_blind_stop, prove_eid, prove_lid,
-    prove_limb_nodes, GolfReport, ProveBackend, ProveReport, ProveVerdict,
+    golf_limb_nodes, golf_limb_nodes_with, golf_peid, golf_peid_with, golf_pid, golf_pid_with,
+    prove_blind_stop, prove_eid, prove_lid, prove_limb_nodes, GolfReport, ProveBackend,
+    ProveReport, ProveVerdict,
 };
 pub use session::{EvalSession, SessionEvalResult};
 pub use sym_nat::{SymExpr, SymNat, SymOp};

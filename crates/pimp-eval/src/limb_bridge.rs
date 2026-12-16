@@ -1,4 +1,4 @@
-//! Live `Limb v0.7.0` partial-evaluation and symbolic-tower bridge over `&[limb_codec::Node]`.
+//! Live `Limb v0.8.0+` partial-evaluation and symbolic-tower bridge over `&[limb_codec::Node]`.
 //!
 //! Operates directly on preorder `limb_codec::Node` tapes (zero `LID` roundtrip overhead),
 //! lifting canonical Curry `Y` combinators and `Nat(c)` leaves into temporary free variables so

@@ -1,6 +1,6 @@
-# Format Specification (`Pimp v0.3.0` — `eid-v1`, `fid-v1`, `peid-v1`, `pfid-v1`)
+# Format Specification (`Pimp-PLIM v0.4.0` — `eid-v1`, `fid-v1`, `peid-v1`, `pfid-v1`)
 
-- **Release Version:** `v0.3.0` (codec bijections `eid-v1`, `fid-v1`, `peid-v1`, `pfid-v1` remain frozen at `v0.1.0` with zero breaking changes)
+- **Release Version:** `Pimp-PLIM v0.4.0` (GitHub / local repository: **`Plim`**, PyPI / `pip`: **`Pimp-PLIM`**; codec bijections `eid-v1`, `fid-v1`, `peid-v1`, `pfid-v1` remain frozen at `v0.1.0` with zero breaking changes)
 - **Expression Format Identifier:** `"eid-v1"`
 - **Function Format Identifier:** `"fid-v1"`
 - **Bridged Expression Format Identifier:** `"peid-v1"`
@@ -14,7 +14,7 @@ This specification defines four exact, deterministic, gapless, duplicate-free bi
 3. `peid-v1`: $\mathbb{N} \leftrightarrow (\vec{P},\, \mathsf{Expr}(|\vec{P}|))$ — expressions bridged to a canonical sorted table of positive Blind `PID`s ($1 \le P_0 < \dots < P_{p-1}$).
 4. `pfid-v1`: $\mathbb{N} \leftrightarrow (\vec{P},\, \mathsf{Func}(|\vec{P}|))$ — functions bridged to a canonical sorted table of positive Blind `PID`s.
 
-It also defines the lossless `EID <-> LID` interoperability regimes and canonical pure-$\beta$ `PID / PEID / FID / PFID -> LID` compilation (with optional certified pure-$\beta$ `--golf` compression) targeting `Limb v0.8.0` (`nuevo-lambda`).
+It also defines the lossless `EID <-> LID` interoperability regimes and single-pass canonical pure-$\beta$ `PID / PEID / FID / PFID -> LID` compilation (with optional certified pure-$\beta$ `--golf` compression) targeting **Limb-TILC** (`WorldEnd/Limb`, `v0.8.0` / `v0.9.0`-ready, `nuevo-lambda`) and bridging **Blind-TIPL** (`WorldEnd/Blind`, `v2.9.0+`).
 
 ---
 
@@ -117,7 +117,7 @@ Encoding is the exact right-to-left reverse of the affine steps above. Starting 
 - **Closed-Form `Nat` Law (`context = 0`):** $\text{encode\_eid}(\mathsf{Nat}(c), 0) = 3c + 2$ for every $c \in \mathbb{N}$.
 - **Affine Progression Theorem:** Because every non-terminal decision composes affine maps $x \mapsto m x + r$, any partial expression context $F[\square]$ whose sole remaining hole $\square$ sits at the rightmost (terminal) position satisfies:
   $$\text{encode\_eid}(F[T]) = a + b \cdot \text{encode\_eid}_{d_{\square}}(T)$$
-  with exact positive stride $b$ and offset $a$ determined solely by $F$. In `Pimp v0.3.0`, `crates/pimp-eval/src/affine.rs` exploits this theorem via **94 pure-$\beta$ (zero-$\eta$) affine progression rules** (e.g., `36*q + 1` $\leftrightarrow$ `I T`, `18*q + 7` $\leftrightarrow$ `0 T`, `72*q + 33` $\leftrightarrow$ `λv0. 0 T`, formally proved in `Pimp.Affine`) to resolve `68.93%` of `0..100,000` with zero AST decode and zero evaluation.
+  with exact positive stride $b$ and offset $a$ determined solely by $F$. In `Pimp-PLIM v0.4.0`, `crates/pimp-eval/src/affine.rs` exploits this theorem via **94 pure-$\beta$ (zero-$\eta$) affine progression rules** (e.g., `36*q + 1` $\leftrightarrow$ `I T`, `18*q + 7` $\leftrightarrow$ `0 T`, `72*q + 33` $\leftrightarrow$ `λv0. 0 T`, formally proved in `Pimp.Affine`) to resolve `68.93%` of `0..100,000` with zero AST decode and zero evaluation.
 
 ---
 
@@ -214,9 +214,9 @@ return gamma_encode(p, acc)
 
 ---
 
-## 5. `EID <-> LID` & Canonical `PID / PEID / FID / PFID -> LID` Interop (`Limb`)
+## 5. `EID <-> LID` & Canonical `PID / PEID / FID / PFID -> LID` Interop (`Limb-TILC`)
 
-`Limb v0.8.0` (`nuevo-lambda`, `limb_codec::Node` / `limb_codec::Rank`) defines a pure-$\beta$ $\lambda$-calculus bijection with no native `Nat` leaf. Pimp provides lossless, zero-float preorder interop (`pimp_codec::interop`), canonical pure-$\beta$ compilation from every Blind and Pimp ID family into closed `Limb` terms (`pimp_codec::pid_compile`), and certified pure-$\beta$ `--golf` compression (`pimp_eval::prove_bridge`):
+`Limb-TILC` (`WorldEnd/Limb`, `v0.8.0` / `v0.9.0`-ready, `nuevo-lambda`, `limb_codec::Node` / `limb_codec::Rank`) defines a pure-$\beta$ $\lambda$-calculus bijection with no native `Nat` leaf. `Pimp-PLIM` provides lossless, zero-float preorder interop (`pimp_codec::interop`), single-pass canonical pure-$\beta$ compilation from every Blind and Pimp ID family into closed `Limb` terms (`pimp_codec::pid_compile`, encoding directly via `limb_codec::{encode, format_blc}` with zero redundant compilation or `EID` roundtrips), and certified pure-$\beta$ `--golf` compression (`pimp_eval::prove_bridge`):
 
 ### 5.1 `Limb -> Pimp` (`limb_nodes_to_pimp` / `lid_to_eid`)
 Exact 1-to-1 embedding for every `context >= 0`: every `limb_codec::Node` maps directly to `pimp_codec::Node` (`APP` $\mapsto$ `NodeKind::App { right }`, variable level `v` $\mapsto$ `NodeKind::Var(v)`), preserving `k` and preorder jump indices identically.
@@ -255,8 +255,8 @@ Every Blind TIPL program (`PID >= 1`), bridged expression (`PEID`), pure functio
 - **`pfid_to_limb_nodes(bf, strat)` / `pfid_to_lid(bf, strat)`:**
   - Composes `fid_to_limb_nodes` with the same `((λP_0..P_{p-1}. <func>) L_0) ... L_{p-1}` binding envelope, encoding directly to a closed `limb_codec::Rank` (`LID`).
 - **Certified pure-$\beta$ `--golf` compression (`Limb::golf_tree` + `Links.lean`):**
-  - Available via CLI (`pimp pid-to-lid <PID> --golf [--metric nodes|blc|rank] [--json]` and `pimp peid-to-lid <PEID> [max_nat] --golf [--metric nodes|blc|rank] [--json]`) and RPC (`compile_pid` with `"golf": true` and `"metric": "nodes"|"blc"|"rank"`).
-  - Applies **pure-$\beta$ only (zero $\eta$-conversion)** compression through `Limb v0.8.0`'s `golf_tree`, reporting `before_nodes`, `after_nodes`, `before_blc_bits`, `after_blc_bits`, `compressed_lid`, `blc`, `lam`, `steps`, and an optional `Links.lean` equivalence certificate (`links_lean_cert`). Bit-for-bit `Limb == Blind` semantic parity before and after `--golf` is regression-tested in `speed_parity` Suite D.
+  - Available via CLI (`pimp pid-to-lid <PID> [--golf] [--metric nodes|blc|lid|rank] [--max-steps|--steps N] [--max-nodes|--nodes N] [--au] [--json]` and `pimp peid-to-lid <PEID> [max_nat] [--golf] [--metric nodes|blc|lid|rank] [--max-steps|--steps N] [--max-nodes|--nodes N] [--au] [--json]`, emitting JSON both with and without `--golf`) and RPC (`compile_pid` with `"golf": true`, `"metric": "nodes"|"blc"|"lid"|"rank"`, `"max_steps"`/`"steps"`, `"max_nodes"`/`"nodes"`, and `"enable_au"`).
+  - Applies **pure-$\beta$ only (zero $\eta$-conversion)** compression through `Limb-TILC`'s `golf_tree`, reporting `before_nodes`, `after_nodes`, `before_blc_bits`, `after_blc_bits`, `compressed_lid`, `blc`, `lam`, `steps`, and an optional `Links.lean` equivalence certificate (`links_lean_cert`). Bit-for-bit `Limb == Blind` semantic parity before and after `--golf` is regression-tested in `speed_parity` Suite D.
 
 ---
 
@@ -317,9 +317,9 @@ Every Blind TIPL program (`PID >= 1`), bridged expression (`PEID`), pure functio
 | `9` | `[2]` | `(0, 0, 1)` | `[P0=PID(2)] function() { return P0 }` |
 | `2 * fid` | `[]` | from `FID(fid)` | `<FID(fid)>` |
 
-### 6.5 Machine-Checked Lean 4.36.0 Proof Suite
+### 6.5 Machine-Checked Lean `4.37.0` Proof Suite
 
-All core codec bijections, pure-$\beta$ fast-path operational rules, canonical `PID -> LID` compilation combinators, and `eid-v1` affine progression laws in this specification are formally verified in Lean `4.36.0` under `lean/Pimp/` (**9 modules**, **71 audited theorems**, **`4.41 s`** full build & audit, **0 `sorry` / `sorryAx`**, **0 custom axioms**):
+All core codec bijections, pure-$\beta$ fast-path operational rules, canonical `PID -> LID` compilation combinators, and `eid-v1` affine progression laws in this specification are formally verified in Lean `4.37.0` (root `lean-toolchain` pinned to `leanprover/lean4:v4.37.0`, matching `Blind-TIPL` and `Limb-TILC`) under `lean/Pimp/` (**9 modules**, **71 audited theorems**, **`3.75 s`** full build & audit, **`0` warnings**, **0 `sorry` / `sorryAx`**, **0 custom axioms**):
 
 | Lean Module | Audited Theorems | Scope |
 |---|---:|---|

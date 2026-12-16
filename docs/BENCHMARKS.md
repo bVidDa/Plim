@@ -1,6 +1,12 @@
-# End-to-End Benchmarks & Reproducible Demonstrations (`Pimp v0.3.0`)
+# End-to-End Benchmarks & Reproducible Demonstrations (`Pimp-PLIM v0.4.0`)
 
-All demonstrations run with **zero floating-point arithmetic (`0` floats)**, **zero built-in arithmetic operators**, and exact arbitrary-precision `BigUint` / `SymNat` evaluation across the **`XdSession` 3-tier fast dispatch** (`EvalSession` + `Limb v0.8.0` `Y`-safe partial evaluation / `limb-prove` / `golf_tree` + persistent `Blind v2.9.0` `Pool`, `FastBlindPlan` `RegionIr` fusion & multi-call `loop` body fusion).
+All demonstrations run with **zero floating-point arithmetic (`0` floats)**, **zero built-in arithmetic operators**, and exact arbitrary-precision `BigUint` / `SymNat` evaluation across the **`XdSession` 3-tier fast dispatch** (`EvalSession` + **Limb-TILC** `v0.8.0`/`v0.9.0`-ready `Y`-safe partial evaluation / `limb-arith` / `limb-prove` / `golf_tree` + persistent **Blind-TIPL** `v2.9.0+` `Pool`, `FastBlindPlan` `RegionIr` fusion & multi-call `loop` body fusion).
+
+> **`v0.4.0` Runtime, CLI/RPC & Verification Highlights:**
+> - **Unified Lean `4.37.0` toolchain** (`lean-toolchain` pinned to `leanprover/lean4:v4.37.0`, matching `Blind-TIPL` and `Limb-TILC`): all `9/9` Lean modules / `71` audited theorems compile and audit in **`3.75 s`** (`0` warnings, `0` `sorryAx`, `0` custom axioms).
+> - **Direct `EvalSession::eval_lid` fast path & single-pass `PID -> LID` / `FID -> LID`:** RPC `eval(lid, mode="normal")` avoids `LID <-> EID` roundtrips and directly leverages `limb-arith` affine shortcuts; `PID -> LID` and `FID -> LID` encode directly via `limb_codec::{encode, format_blc}` with zero redundant compilation.
+> - **`pimp-rpc-1` ↔ `limb-rpc-1` harmonization & CLI polish:** unified `internal_error` error code, `"project": "Pimp-PLIM"` / `"repository": "Plim"` in `version`, dual budget parameter aliases (`max_steps`/`steps`, `max_nodes`/`nodes`, `max_work`/`work`), configurable `GolfConfig` (`--max-steps`/`--steps`, `--max-nodes`/`--nodes`, `--au` / `enable_au`), and consistent `--json` on `pid-to-lid` / `peid-to-lid` both with and without `--golf`.
+> - All end-to-end runtime benchmark measurements below are carried forward intact from the `v0.3.0` baseline (zero codec or evaluator regressions).
 
 Build the optimized CLI once from the repository root:
 
@@ -11,7 +17,7 @@ cargo build --release -p pimp-cli
 
 ---
 
-## Summary Table (`Pimp v0.3.0`)
+## Summary Table (`Pimp-PLIM v0.4.0`)
 
 | Demonstration | Command | Key Workload | Key Measured Result | Wall Time |
 |---|---|---|---|---:|
@@ -24,6 +30,7 @@ cargo build --release -p pimp-cli
 | `eid-v1` **1 Million** Normal-Form Census | `pimp census-eid 0 1000000` | First **1,000,000** closed `eid-v1` expressions via `affine.rs` + `ChunkAcc` + `EvalSession` | **`99.9936%` resolved** (`999,699` NFs + `237` cycles + `64` step limits, `0` node/expand limits, **`~486k EIDs/s`**) | `2.06 s` |
 | Unified Formal Prover (`Limb` & `Blind` Lean 4 Certs) | `pimp prove lid 441` / `pimp prove pid 16669 1,1,0,0 1` | $\Omega$ (`LID 441`) via `BlcVerify.lean` + guarded counter (`PID 16669`) via Lean 4 `never_zero` | `NonTerminating` (`table(curated)` + full `BlcVerify.lean` payload; `blind_never(no_consumer)` + standalone Lean 4 `theorem never_zero`) | — |
 | `PID -> LID`, `--golf` & 4-Suite `speed_parity` | `cargo test -p pimp-eval --test speed_parity --release` | Suites A–D: `Limb`, `Blind`, `PID 1..=50 -> LID`, and pre/post-`--golf` parity on `$add` & `PID 19` | `$add` = `19` normal-form `Limb` nodes; **100% bit-exact parity `Limb == Blind`** before & after `--golf` | `< 1 s` |
+| Formal Proof Suite (Lean `4.37.0`) | `.\scripts\verify_lean.ps1` | `9/9` Lean `4.37.0` modules (`71` audited theorems, `leanprover/lean4:v4.37.0`) | **`0` warnings, `0` `sorryAx`, `0` custom axioms** | `3.75 s` |
 
 ---
 
