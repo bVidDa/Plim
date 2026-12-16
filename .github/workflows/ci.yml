@@ -1,0 +1,180 @@
+name: CI
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Verify (Rust, WASM, Python, Lean)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: Plim
+        shell: bash
+
+    steps:
+      - name: Checkout Plim
+        uses: actions/checkout@v4
+        with:
+          path: Plim
+
+      - name: Checkout sibling Blind-TIPL
+        uses: actions/checkout@v4
+        with:
+          repository: bVidDa/Blind
+          path: Blind
+
+      - name: Checkout sibling Limb-TILC
+        uses: actions/checkout@v4
+        with:
+          repository: bVidDa/Limb
+          path: Limb
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: Plim
+
+      - name: Set up Python 3
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Lean toolchain via elan
+        run: |
+          set -euo pipefail
+          curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+          TOOLCHAIN="$(tr -d '\r\n' < lean-toolchain)"
+          echo "Installing Lean toolchain: $TOOLCHAIN"
+          "$HOME/.elan/bin/elan" toolchain install "$TOOLCHAIN"
+          "$HOME/.elan/bin/lean" --version
+
+      - name: Zero-float audit (crates/ and python/)
+        run: |
+          set -euo pipefail
+          if grep -rnE '\bf(32|64)\b' --include='*.rs' --include='*.py' crates/ python/; then
+            echo "ERROR: Found forbidden f32/f64 usage in crates/ or python/." >&2
+            exit 1
+          fi
+          echo "Zero-float audit passed: 0 f32/f64 occurrences."
+
+      - name: Clippy (--workspace --all-targets -D warnings)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Check wasm32-unknown-unknown target
+        run: cargo check -p pimp-codec -p pimp-eval -p pimp-xd --target wasm32-unknown-unknown
+
+      - name: Run Rust workspace tests
+        run: cargo test --workspace
+
+      - name: Run Python oracle self-test
+        run: python3 python/pimp/oracle.py
+
+      - name: Verify Lean 4.37.0 modules and audit axioms
+        run: |
+          set -euo pipefail
+          mkdir -p lean/build/Pimp
+          export LEAN_PATH="$PWD/lean/build"
+          lean --version
+
+          MODULES=(
+            Gamma
+            Eid
+            Fid
+            Peid
+            Format
+            Semantics
+            PidCompile
+            Affine
+            Audit
+          )
+
+          ALL_LOG="$(mktemp)"
+          AUDIT_LOG="$(mktemp)"
+          trap 'rm -f "$ALL_LOG" "$AUDIT_LOG"' EXIT
+
+          for mod in "${MODULES[@]}"; do
+            echo "Compiling Pimp.${mod} ..."
+            MOD_LOG="$(mktemp)"
+            if ! lean -R lean -o "lean/build/Pimp/${mod}.olean" "lean/Pimp/${mod}.lean" >"$MOD_LOG" 2>&1; then
+              cat "$MOD_LOG"
+              rm -f "$MOD_LOG"
+              echo "ERROR: Lean compilation failed for Pimp.${mod}." >&2
+              exit 1
+            fi
+            cat "$MOD_LOG"
+            cat "$MOD_LOG" >> "$ALL_LOG"
+            if [ "$mod" = "Audit" ]; then
+              cp "$MOD_LOG" "$AUDIT_LOG"
+            fi
+            rm -f "$MOD_LOG"
+            echo "  OK Pimp.${mod}"
+          done
+
+          python3 - "$ALL_LOG" "$AUDIT_LOG" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          all_lines = Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace").splitlines()
+          audit_lines = Path(sys.argv[2]).read_text(encoding="utf-8", errors="replace").splitlines()
+
+          sorry_hits = [
+              line for line in all_lines
+              if "declaration uses 'sorry'" in line or re.search(r"\bsorryAx\b", line)
+          ]
+          if sorry_hits:
+              print("ERROR: Found sorry / sorryAx in Lean output:", file=sys.stderr)
+              for hit in sorry_hits:
+                  print(f"  {hit}", file=sys.stderr)
+              sys.exit(1)
+
+          axiom_lines = [
+              line for line in audit_lines
+              if re.match(r"^'.+' depends on axioms:", line)
+              or re.match(r"^'.+' does not depend on any axioms$", line)
+          ]
+          if not axiom_lines:
+              print("ERROR: No '#print axioms' output detected from Pimp.Audit.", file=sys.stderr)
+              sys.exit(1)
+
+          allowed = {"propext", "Quot.sound", "Classical.choice"}
+          violations = []
+          for line in axiom_lines:
+              if "sorryAx" in line:
+                  violations.append(f"Found sorryAx: {line}")
+                  continue
+              m = re.match(r"^'.+' depends on axioms:\s*\[(.+)\]\s*$", line)
+              if m:
+                  used = [ax.strip() for ax in m.group(1).split(",") if ax.strip()]
+                  for ax in used:
+                      if ax not in allowed:
+                          violations.append(f"Disallowed axiom '{ax}' in: {line}")
+
+          if violations:
+              print("ERROR: Axiom verification failed:", file=sys.stderr)
+              for v in violations:
+                  print(f"  {v}", file=sys.stderr)
+              sys.exit(1)
+
+          print(
+              f"ALL 9 LEAN MODULES & {len(axiom_lines)} THEOREM AXIOM CHECKS PASSED "
+              "(zero sorryAx, zero custom axioms)."
+          )
+          PY

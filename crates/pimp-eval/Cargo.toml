@@ -2,7 +2,10 @@
 name = "pimp-eval"
 version.workspace = true
 edition.workspace = true
+authors.workspace = true
 license.workspace = true
+repository.workspace = true
+description = "Dual-engine beta/Church-Nat evaluator, census, and proof bridge for Pimp-PLIM"
 publish.workspace = true
 
 [dependencies]

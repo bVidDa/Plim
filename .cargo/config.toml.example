@@ -1,0 +1,14 @@
+# Copy to `.cargo/config.toml` (gitignored) to build against local sibling
+# checkouts of Blind-TIPL and Limb-TILC instead of fetching from GitHub.
+
+[patch."https://github.com/bVidDa/Blind"]
+blind-bigint = { path = "../Blind/crates/blind-bigint" }
+blind-codec = { path = "../Blind/crates/blind-codec" }
+blind-ir = { path = "../Blind/crates/blind-ir" }
+blind-core = { path = "../Blind/crates/blind-core" }
+
+[patch."https://github.com/bVidDa/Limb"]
+limb-codec = { path = "../Limb/crates/limb-codec" }
+limb-eval = { path = "../Limb/crates/limb-eval" }
+limb-prove = { path = "../Limb/crates/limb-prove" }
+limb-index = { path = "../Limb/crates/limb-index" }

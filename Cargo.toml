@@ -8,9 +8,11 @@ members = [
 ]
 
 [workspace.package]
-version = "0.5.0-rc1"
+version = "0.5.0-rc2"
 edition = "2021"
+authors = ["David Beteta"]
 license = "MIT OR Apache-2.0"
+repository = "https://github.com/bVidDa/Plim"
 publish = false
 
 [workspace.dependencies]

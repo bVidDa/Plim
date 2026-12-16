@@ -2,7 +2,10 @@
 name = "pimp-xd"
 version.workspace = true
 edition.workspace = true
+authors.workspace = true
 license.workspace = true
+repository.workspace = true
+description = "Parser, compiler, import loader, and script runner for the Pimp-PLIM .xd language"
 publish.workspace = true
 
 [dependencies]

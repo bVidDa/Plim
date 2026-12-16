@@ -7,3 +7,4 @@
 *.c
 .lake/
 lean/build/
+.cargo/config.toml

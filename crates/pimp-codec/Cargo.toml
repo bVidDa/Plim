@@ -2,7 +2,10 @@
 name = "pimp-codec"
 version.workspace = true
 edition.workspace = true
+authors.workspace = true
 license.workspace = true
+repository.workspace = true
+description = "Bijective eid-v1, fid-v1, peid-v1, and pfid-v1 codecs for Pimp-PLIM"
 publish.workspace = true
 
 [dependencies]
