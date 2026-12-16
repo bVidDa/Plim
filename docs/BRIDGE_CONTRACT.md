@@ -76,6 +76,7 @@ To allow identical client payloads across `pimp-rpc-1` and `limb-rpc-1`, budget 
 - **`max_steps` / `steps`** — step budget
 - **`max_nodes` / `nodes`** — node budget
 - **`max_work` / `work`** — symbolic DAG work budget
+- **Null-alias rule (frozen across `limb-rpc-1` ↔ `pimp-rpc-1`):** an explicit `null` on the primary key falls back to the alias if present (e.g., `{"max_steps": null, "steps": 500}` uses `500`), and falls back to the method default if neither key is non-null (e.g., `{"max_steps": null}` uses the default).
 
 ---
 

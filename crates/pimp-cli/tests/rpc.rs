@@ -400,3 +400,30 @@ fn rpc_v04_version_eval_lid_aliases_golf_and_internal_error() {
     assert_eq!(resps[8].get("ok").and_then(JsonValue::as_bool), Some(true));
     assert_eq!(resps[8].get("result").unwrap().get("count").and_then(JsonValue::as_str), Some("10"));
 }
+
+#[test]
+fn rpc_rc1_null_alias_budget_rule_contract() {
+    // Frozen `limb-rpc-1` <-> `pimp-rpc-1` null-alias rule:
+    // - `{"max_steps": null, "steps": 0}` falls through to alias `steps = 0` -> StepLimit on LID 441 (Ω).
+    // - `{"max_steps": null}` (without alias) uses the default budget -> Cycle on LID 441 (Ω).
+    // - `{"max_steps": null, "steps": 500}` falls through to alias `500` -> Cycle on LID 441 (Ω).
+    let reqs = vec![
+        r#"{"id":1,"method":"eval","params":{"lid":"441","max_steps":null,"steps":0}}"#.to_owned(),
+        r#"{"id":2,"method":"eval","params":{"lid":"441","max_steps":null}}"#.to_owned(),
+        r#"{"id":3,"method":"eval","params":{"lid":"441","max_steps":null,"steps":500}}"#.to_owned(),
+        r#"{"id":4,"method":"eval","params":{"eid":"1","max_steps":null,"steps":500}}"#.to_owned(),
+        r#"{"id":5,"method":"eval","params":{"eid":"1","max_steps":null}}"#.to_owned(),
+        r#"{"id":6,"method":"compile_pid","params":{"pid":"19","golf":true,"max_steps":null,"steps":128,"max_nodes":null}}"#.to_owned(),
+    ];
+    let resps = run_rpc_batch(&reqs);
+    assert_eq!(resps.len(), reqs.len());
+    for r in &resps {
+        assert_eq!(r.get("ok").and_then(JsonValue::as_bool), Some(true));
+    }
+    assert_eq!(resps[0].get("result").unwrap().get("status").and_then(JsonValue::as_str), Some("StepLimit"));
+    assert_eq!(resps[1].get("result").unwrap().get("status").and_then(JsonValue::as_str), Some("Cycle"));
+    assert_eq!(resps[2].get("result").unwrap().get("status").and_then(JsonValue::as_str), Some("Cycle"));
+    assert_eq!(resps[3].get("result").unwrap().get("status").and_then(JsonValue::as_str), Some("NormalForm"));
+    assert_eq!(resps[4].get("result").unwrap().get("status").and_then(JsonValue::as_str), Some("NormalForm"));
+    assert_eq!(resps[5].get("result").unwrap().get("id").and_then(JsonValue::as_str), Some("19"));
+}
