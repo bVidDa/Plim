@@ -1,6 +1,6 @@
-# End-to-End Benchmarks & Reproducible Demonstrations (`Pimp v0.2.0`)
+# End-to-End Benchmarks & Reproducible Demonstrations (`Pimp v0.3.0`)
 
-All demonstrations run with **zero floating-point arithmetic (`0` floats)**, **zero built-in arithmetic operators**, and exact arbitrary-precision `BigUint` / `SymNat` evaluation across the **`XdSession` 3-tier fast dispatch** (`EvalSession` + `Limb v0.7.0` `Y`-safe partial evaluation + persistent `Blind v2.7.0` `Pool` & `FastBlindPlan` `RegionIr` fusion).
+All demonstrations run with **zero floating-point arithmetic (`0` floats)**, **zero built-in arithmetic operators**, and exact arbitrary-precision `BigUint` / `SymNat` evaluation across the **`XdSession` 3-tier fast dispatch** (`EvalSession` + `Limb v0.8.0` `Y`-safe partial evaluation / `limb-prove` / `golf_tree` + persistent `Blind v2.9.0` `Pool`, `FastBlindPlan` `RegionIr` fusion & multi-call `loop` body fusion).
 
 Build the optimized CLI once from the repository root:
 
@@ -11,17 +11,19 @@ cargo build --release -p pimp-cli
 
 ---
 
-## Summary Table (`Pimp v0.2.0`)
+## Summary Table (`Pimp v0.3.0`)
 
 | Demonstration | Command | Key Workload | Key Measured Result | Wall Time |
 |---|---|---|---|---:|
-| Hybrid Blind + Pimp Arithmetic (`FastBlindPlan` Fusion) | `pimp run examples/arithmetic_hybrid.xd --stats` | 5 Blind TIPL programs (`$dup`, `$add`, `$sub`, `$mul`, `$divmod`) + higher-order combinators | **All 6 evals fused to `blind_calls = 1 (t1=1, tn=0)`** (`42`, `64`, `16`, `54`, `(9, 3)`, `2`) | `9 ms` |
-| Unified `loop`, Guarded Early-Stop & Euclidean GCD | `pimp run examples/loops_and_gcd.xd --stats` | Bounded `for`, conditional `for (1) while`, Rule B3 Collatz, unbounded `while` Euclidean `$gcd` | `$fib_loop(10)=55`, `$fib_loop(100)=354224848179261915075`, Rule B3 stop at `t=14` in 1 call, `$gcd` in 3 `$divmod` calls | `39 ms` |
-| Higher-Order Fibonacci Acceleration | `pimp run examples/higher_order_fib.xd --stats` | `T = 16,000` via `$mul(1000, 4)($twice($twice($step_of($fib))), ...)` | `limb_steps = 13`, `limb_nodes = 31 -> 21`, `blind_calls = 1 (tn=1)`, exact 3,344-digit `F_16000` | `6 ms` |
-| Trillion-Step Collatz & Counter Acceleration | `pimp run examples/collatz_accel.xd --stats` | `5 × T = 10^12` (**5 trillion** logical steps: guarded counter + 46b Halting Collatz + 43b Cycling Collatz) | `blind_calls = 1 (tn=1)` per eval (`5` calls total, persistent `Pool`: `5.7x` faster than `v0.1.0`) | `59 ms` |
-| Symbolic Tower `LID` Interop | `pimp symbolic-lid 49893849` | `N(2^(2^50331648))` via `LID -> Expr -> Limb::symbolic_tree` | `mod_7 = 2`, `mod_1000 = 936`, `work = 67` | `7 ms` |
-| `eid-v1` 100k Normal-Form Census | `pimp census-eid 0 100000` | First `100,000` closed `eid-v1` expressions via `EvalSession` | **`100,000 / 100,000` resolved** (`99,980` NFs + `20` cycles, **`0` limits**, `~351k EIDs/s`) | `285 ms` |
-| `PID -> LID` Compilation & `speed_parity` Regression Suite | `cargo test --workspace --test speed_parity` | `Pimp` vs raw `Limb` (`10k LIDs`, `3k Exprs`, `10^50` Church) vs raw `Blind` (`FastBlindPlan`) + `PID 1..=50 -> LID` | `$add` = `19` normal-form `Limb` nodes; **100% bit-exact parity `Limb == Blind`** (`>= 500` register checks) | `< 1 s` |
+| Hybrid Blind + Pimp Arithmetic (`FastBlindPlan` Fusion) | `pimp run examples/arithmetic_hybrid.xd --stats` | 5 Blind TIPL programs (`$dup`, `$add`, `$sub`, `$mul`, `$divmod`) + higher-order combinators | **All 6 evals `fused=true, blind_calls=1 (t1=1, tn=0)`** (`42`, `64`, `16`, `54`, `(9, 3)`, `2`) | `11.1 ms` |
+| Unified `loop`, Multi-Call Loop Fusion & Euclidean GCD | `pimp run examples/loops_and_gcd.xd --stats` | `$fib_loop`, multi-call `$fib_add_loop(100)`, `$swap_if`, Rule B3 Collatz, unbounded `while` `$gcd` | **`2.5×` faster than `v0.2.0` (`39 ms`)**: `$fib_add_loop(100)` & `$gcd` **fused to `blind_calls=1 (tn=1)`**, exact `total_logical_steps=14` on Collatz | `15.8 ms` |
+| Higher-Order Fibonacci Acceleration | `pimp run examples/higher_order_fib.xd --stats` | `T = 16,000` via `$mul(1000, 4)($twice($twice($step_of($fib))), ...)` | `blind_calls = 1 (tn=1)`, exact 3,344-digit `F_16000` | `10.1 ms` |
+| Trillion-Step Collatz & Counter Acceleration | `pimp run examples/collatz_accel.xd --stats` | `5 × T = 10^12` (**5 trillion** logical steps: guarded counter + 46b Halting Collatz + 43b Cycling Collatz) | `blind_calls = 1 (tn=1)` per eval (`5` calls total on persistent `Pool`) | `46.6 ms` |
+| Symbolic Tower `LID` Interop | `pimp symbolic-lid 49893849` | `N(2^(2^50331648))` via `LID -> Expr -> Limb::symbolic_tree` | `size_rank = >2^(2^50331648)`, `mod_7 = 2`, `mod_1000 = 936`, `work = 67` | `9.4 ms` |
+| `eid-v1` 100k Normal-Form Census (94 Affine Rules) | `pimp census-eid 0 100000` | First `100,000` closed `eid-v1` expressions (`70.27%` affine hit rate) | **`100.00%` resolved** (`99,980` NFs + `20` cycles, **`0` limits**, `distinct_nf_eids = 57,103`, **`~605k EIDs/s`**, `1.72×` faster than `v0.2.0`) | `165.3 ms` |
+| `eid-v1` **1 Million** Normal-Form Census | `pimp census-eid 0 1000000` | First **1,000,000** closed `eid-v1` expressions via `affine.rs` + `ChunkAcc` + `EvalSession` | **`99.9936%` resolved** (`999,699` NFs + `237` cycles + `64` step limits, `0` node/expand limits, **`~486k EIDs/s`**) | `2.06 s` |
+| Unified Formal Prover (`Limb` & `Blind` Lean 4 Certs) | `pimp prove lid 441` / `pimp prove pid 16669 1,1,0,0 1` | $\Omega$ (`LID 441`) via `BlcVerify.lean` + guarded counter (`PID 16669`) via Lean 4 `never_zero` | `NonTerminating` (`table(curated)` + full `BlcVerify.lean` payload; `blind_never(no_consumer)` + standalone Lean 4 `theorem never_zero`) | — |
+| `PID -> LID`, `--golf` & 4-Suite `speed_parity` | `cargo test -p pimp-eval --test speed_parity --release` | Suites A–D: `Limb`, `Blind`, `PID 1..=50 -> LID`, and pre/post-`--golf` parity on `$add` & `PID 19` | `$add` = `19` normal-form `Limb` nodes; **100% bit-exact parity `Limb == Blind`** before & after `--golf` | `< 1 s` |
 
 ---
 
@@ -29,7 +31,7 @@ cargo build --release -p pimp-cli
 
 Demonstrates embedding five Blind TIPL arithmetic `program`s (`$dup` PID `13`, `$add` PID `3065`, `$sub` PID `640`, `$mul` PID `81595`, `$divmod` PID `73240390182405748261338786279952257`) directly alongside pure higher-order Pimp `function`s (`$twice`, `$compose`, `$inc`, `$poly`, `$quot_and_rem_plus_one`) with automatic constant-init, scratch disposal, multi-output destructuring (`q, r = $divmod(n, d)`), and `.idx` projection.
 
-In `Pimp v0.2.0`, `XdSession` pre-compiles first-order functions (`$poly`, `$quot_and_rem_plus_one`) into Tier-0B `FastBlindPlan`s and fuses Stage 1 `Limb`-erased higher-order residuals (`$twice($inc, 40)`, `$compose($inc, $sub(100), 37)`, `$add($dup(8).0, $dup(8).1)`) via Tier-1 `RegionIr` fusion, cutting **every single eval in the script down to `blind_calls = 1`** (down from 2 calls per eval in `v0.1.0`):
+`XdSession` pre-compiles first-order functions (`$poly`, `$quot_and_rem_plus_one`) into Tier-0B `FastBlindPlan`s and fuses Stage 1 `Limb`-erased higher-order residuals (`$twice($inc, 40)`, `$compose($inc, $sub(100), 37)`, `$add($dup(8).0, $dup(8).1)`) via Tier-1 `RegionIr` fusion, cutting **every single eval in the script down to `fused=true, blind_calls=1 (t1=1, tn=0)`**:
 
 ### Command
 ```powershell
@@ -37,75 +39,69 @@ In `Pimp v0.2.0`, `XdSession` pre-compiles first-order functions (`$poly`, `$quo
 ```
 *(Add `--ids` to inspect all compiled `PID`, `PFID`, `PEID`, `FID`, and `EID` integers.)*
 
-### Observed Output (`9 ms` total)
-```text
-eval[0] = 42  (nf=42, steps=9)
-  stats: limb_steps=8 limb_nodes=21->17 blind_calls=1 (t1=1, tn=0) total_logical_steps=1 zero_shortcuts=0
-eval[1] = 64  (nf=64, steps=9)
-  stats: limb_steps=8 limb_nodes=33->17 blind_calls=1 (t1=1, tn=0) total_logical_steps=1 zero_shortcuts=0
-eval[2] = 16  (nf=16, steps=3)
-  stats: limb_steps=2 limb_nodes=21->17 blind_calls=1 (t1=1, tn=0) total_logical_steps=1 zero_shortcuts=0
-eval[3] = 54  (nf=54, steps=1)
-  stats: limb_steps=0 limb_nodes=0->0 blind_calls=1 (t1=1, tn=0) total_logical_steps=1 zero_shortcuts=0
-eval[4] = (9, 3)
-  stats: limb_steps=0 limb_nodes=0->0 blind_calls=1 (t1=1, tn=0) total_logical_steps=1 zero_shortcuts=0
-eval[5] = 2  (nf=2, steps=1)
-  stats: limb_steps=0 limb_nodes=0->0 blind_calls=1 (t1=1, tn=0) total_logical_steps=1 zero_shortcuts=0
-```
+### Observed Result (`11.1 ms` total)
+- `eval[0] = 42` (`fused=true`, `blind_calls=1 (t1=1, tn=0)`, `total_logical_steps=1`)
+- `eval[1] = 64` (`fused=true`, `blind_calls=1 (t1=1, tn=0)`, `total_logical_steps=1`)
+- `eval[2] = 16` (`fused=true`, `blind_calls=1 (t1=1, tn=0)`, `total_logical_steps=1`)
+- `eval[3] = 54` (`fused=true`, `blind_calls=1 (t1=1, tn=0)`, `total_logical_steps=1`)
+- `eval[4] = (9, 3)` (`fused=true`, `blind_calls=1 (t1=1, tn=0)`, `total_logical_steps=1`)
+- `eval[5] = 2` (`fused=true`, `blind_calls=1 (t1=1, tn=0)`, `total_logical_steps=1`)
 
 ---
 
-## 2. Unified `loop` Control Flow, Rule B3 Early-Stop & Euclidean GCD (`examples/loops_and_gcd.xd`)
+## 2. Unified `loop`, Multi-Call Loop Fusion & Euclidean GCD (`examples/loops_and_gcd.xd`)
 
-Demonstrates all four unified `loop` idioms with zero breaking changes to `peid-v1`/`pfid-v1`:
-1. **Bounded `for (n)` with auto-canonical register permutation (`$fib_loop`):** User writes natural `program $fib(a, b, c)` and `a, b, c = loop(0, 1, 0) for (n) { a, b, c = $fib(a, b, c); return a, b, c }`; Pimp auto-permutes to Blind's canonical register order `(a, c, b)` and executes in **1 `Blind::Pool` call** (`$fib_loop(10) = 55`, `$fib_loop(100) = 354224848179261915075`).
-2. **Conditional `for (1) while (cond)` (`$swap_if`):** Zero Curry `Y`, pure Tier-0A `EvalSession` (`blind_calls = 0`), $O(1)$ via `nat_const_lam_sound`: `$swap_if(1, 10, 20) = (20, 10)`, `$swap_if(0, 10, 20) = (10, 20)`.
-3. **Bounded + guarded `for (limit) while (x)` (`$collatz_until_halt`):** Dispatches Rule **B3** (`Pool::evaluate(..., T = 10^12, Some(x))`), stopping at the exact first tick `t = 14` where `x` drops to `0` on state `(14, 0, 0, 1, 0)` in **1 single Blind call**.
-4. **Unbounded `while (b)` (`$gcd`):** Computes Euclidean GCD via single-call CPS continuation destructuring `q, r = $divmod(a, b)` inside `Y`-abstracted Stage 1 `Limb` optimization (`limb_nodes = 65 -> 61`), solving `$gcd(48, 18) = 6` and `$gcd(1071, 462) = 21` in **exactly 3 Blind `$divmod` calls each**!
+Demonstrates all unified `loop` idioms — upgraded in `Pimp v0.3.0` with **multi-call `loop` body fusion (`loop_fuse.rs`)** and **`stop_var` / `StepSpec::Unbounded` on `FastBlindPlan`**, running in **`15.8 ms` total** (**`2.5×` faster** than `v0.2.0`'s `39 ms`):
+
+1. **Bounded `for (n)` with auto-canonical register permutation (`$fib_loop`):**
+   `$fib_loop(10) = 55`, `$fib_loop(100) = 354224848179261915075` — **`fused=true`, `blind_calls=1 (tn=1)`**.
+2. **NEW Multi-call `for (n)` body fusion (`$fib_add_loop`):**
+   `a, b = loop(0, 1) for (n) { s = $add(a, b); return b, s }` compiles via the 4-phase invariant-preserving scratch-draining epilogue into ONE fused step `RegionIr`:
+   `$fib_add_loop(100) = 354224848179261915075` — **`fused=true`, `blind_calls=1 (tn=1)`, `total_logical_steps=100`**!
+3. **Conditional `for (1) while (cond)` (`$swap_if`):**
+   Pure functional Tier-0A (`blind_calls=0`, $O(1)$ via `nat_const_lam_sound`): `$swap_if(1, 10, 20) = (20, 10)`, `$swap_if(0, 10, 20) = (10, 20)`.
+4. **Bounded + guarded `for (limit) while (x)` (`$collatz_until_halt`):**
+   `$collatz_until_halt(27, 10^12) = (14, 0, 0, 1, 0)` — **`fused=true`, `blind_calls=1 (tn=1)`, `total_logical_steps=14`** (exact early-stop step accounting via `res.steps.to_biguint()`).
+5. **Unbounded `while (b)` Euclidean GCD (`$gcd`):**
+   Multi-call CPS destructuring `q, r = $divmod(a, b); return b, r` inside unbounded `while (b)` now fuses into a single `FastBlindPlan` with `stop_var = Some(b)` and `StepSpec::Unbounded`:
+   `$gcd(48, 18) = 6` and `$gcd(1071, 462) = 21` — **NOW `fused=true`, `blind_calls=1 (tn=1)`, `total_logical_steps=3`** (down from 3 separate Blind calls in `v0.2.0`!).
 
 ### Command
 ```powershell
 .\target\release\pimp.exe run examples/loops_and_gcd.xd --stats
 ```
 
-### Observed Output (`39 ms` total)
-```text
-eval[0] = 55  (nf=55, steps=1)
-  stats: limb_steps=0 limb_nodes=0->0 blind_calls=1 (t1=0, tn=1) total_logical_steps=10 zero_shortcuts=0
-eval[1] = 354224848179261915075  (nf=354224848179261915075, steps=1)
-  stats: limb_steps=0 limb_nodes=0->0 blind_calls=1 (t1=0, tn=1) total_logical_steps=100 zero_shortcuts=0
-eval[2] = (20, 10)
-  stats: limb_steps=0 limb_nodes=0->0 blind_calls=0 (t1=0, tn=0) total_logical_steps=0 zero_shortcuts=0
-eval[3] = (10, 20)
-  stats: limb_steps=0 limb_nodes=0->0 blind_calls=0 (t1=0, tn=0) total_logical_steps=0 zero_shortcuts=0
-eval[4] = (14, 0, 0, 1, 0)
-  stats: limb_steps=0 limb_nodes=0->0 blind_calls=1 (t1=0, tn=1) total_logical_steps=14 zero_shortcuts=0
-eval[5] = 6  (nf=6, steps=9)
-  stats: limb_steps=6 limb_nodes=65->61 blind_calls=3 (t1=3, tn=0) total_logical_steps=3 zero_shortcuts=0
-eval[6] = 21  (nf=21, steps=9)
-  stats: limb_steps=6 limb_nodes=65->61 blind_calls=3 (t1=3, tn=0) total_logical_steps=3 zero_shortcuts=0
-```
+### Measured Summary (`15.8 ms` total)
+
+| Eval | Expression | Value | `fused` | `blind_calls` | `total_logical_steps` |
+|---:|---|---|---|---:|---:|
+| `0` | `$fib_loop(10)` | `55` | `true` | `1 (tn=1)` | `10` |
+| `1` | `$fib_loop(100)` | `354224848179261915075` | `true` | `1 (tn=1)` | `100` |
+| `2` | `$fib_add_loop(100)` | `354224848179261915075` | `true` | `1 (tn=1)` | `100` |
+| `3` | `$swap_if(1, 10, 20)` | `(20, 10)` | `false` (Tier 0A) | `0` | `0` |
+| `4` | `$swap_if(0, 10, 20)` | `(10, 20)` | `false` (Tier 0A) | `0` | `0` |
+| `5` | `$collatz_until_halt(27, 10^12)` | `(14, 0, 0, 1, 0)` | `true` | `1 (tn=1)` | `14` |
+| `6` | `$gcd(48, 18)` | `6` | `true` | `1 (tn=1)` | `3` |
+| `7` | `$gcd(1071, 462)` | `21` | `true` | `1 (tn=1)` | `3` |
 
 ---
 
 ## 3. Higher-Order Combinator Erasure + Accelerated Fibonacci (`examples/higher_order_fib.xd`)
 
 Combines a 3-register Blind D0 Fibonacci stepper (`$fib`, `W = 3`, canonical `PID = 1983725`) with pure Church combinators (`$twice`, `$mul`, `$fst3`). In `eval[2]`, `$mul(1000, 4)($twice($twice($step_of($fib))), $tuple(0, 0, 1))` passes through both stages:
-1. **Stage 1 (`Limb`):** Abstracts the `PID` and `Nat` leaves (`1000`, `4`, `0`, `1`), erases `$mul` and both `$twice` closures in **13 beta steps**, shrinking the AST from **`31 -> 21` nodes** into a fused `1000 (4 (λs. s P0 P0 P0 P0))` stepper.
-2. **Stage 2 (`Blind::Pool`):** Fuses `1000 * 4 * 4 = 16,000` into **one single `T = 16,000` call** (`blind_calls = 1`, `t1 = 0`, `tn = 1`), computing the exact 3,344-digit / 11,107-bit Fibonacci pair `(F_16000, 0, F_16001)`.
+1. **Stage 1 (`Limb`):** Abstracts the `PID` and `Nat` leaves (`1000`, `4`, `0`, `1`), erases `$mul` and both `$twice` closures, and shrinks the AST into a fused stepper.
+2. **Stage 2 (`Blind::Pool`):** Fuses `1000 * 4 * 4 = 16,000` into **one single `T = 16,000` call** (`blind_calls = 1`, `tn = 1`), computing the exact 3,344-digit / 11,107-bit Fibonacci pair `(F_16000, 0, F_16001)`.
 
 ### Command
 ```powershell
 .\target\release\pimp.exe run examples/higher_order_fib.xd --stats
 ```
 
-### Measured Result (`6 ms` total)
-- `eval[0]`: `(55, 0, 89)` — `limb_steps=0`, `blind_calls=1 (t1=0, tn=1)`, `total_logical_steps=10`
-- `eval[1]`: `55` — `limb_steps=0`, `blind_calls=1 (t1=0, tn=1)`, `total_logical_steps=10`
-- `eval[2]` (`T = 16,000`): `(F_16000, 0, F_16001)` where `F_16000 = 283634462237...476179458875` (3,344 digits, 11,107 bits) and `F_16001 = 458930200280...931860393501` (3,344 digits, 11,108 bits):
-  - `limb_steps = 13`, `limb_nodes = 31 -> 21`
-  - `blind_calls = 1 (t1=0, tn=1)`, `total_logical_steps = 16000`
-  - **Wall-clock time:** `6 ms`
+### Measured Result (`10.1 ms` total)
+- `eval[0]`: `(55, 0, 89)` — `blind_calls = 1 (tn=1)`, `total_logical_steps = 10`
+- `eval[1]`: `55` — `blind_calls = 1 (tn=1)`, `total_logical_steps = 10`
+- `eval[2]` (`T = 16,000`): exact 3,344-digit `F_16000 = 283634462237...476179458875`, `blind_calls = 1 (tn=1)`, `total_logical_steps = 16000`
+- **Wall-clock time:** `10.1 ms`
 
 ---
 
@@ -121,38 +117,31 @@ Executes five independent `T = 10^12` queries (**`5 × 10^12` = 5 trillion logic
 .\target\release\pimp.exe run examples/collatz_accel.xd --stats
 ```
 
-### Measured Result (`59 ms` total — `5.7x` faster than `v0.1.0`'s `338 ms`)
-```text
-eval[0] = (1, 1, 1000000000000, 0)
-  stats: limb_steps=0 limb_nodes=0->0 blind_calls=1 (t1=0, tn=1) total_logical_steps=1000000000000 zero_shortcuts=0
-eval[1] = 1000000000000  (nf=1000000000000, steps=1)
-  stats: limb_steps=0 limb_nodes=0->0 blind_calls=1 (t1=0, tn=1) total_logical_steps=1000000000000 zero_shortcuts=0
-eval[2] = (1, 0, 0, 0)
-  stats: limb_steps=0 limb_nodes=0->0 blind_calls=1 (t1=0, tn=1) total_logical_steps=1000000000000 zero_shortcuts=0
-eval[3] = (0, 1, 0, 0, 1)
-  stats: limb_steps=0 limb_nodes=0->0 blind_calls=1 (t1=0, tn=1) total_logical_steps=1000000000000 zero_shortcuts=0
-eval[4] = (1, 0, 1, 1, 0)
-  stats: limb_steps=0 limb_nodes=0->0 blind_calls=1 (t1=0, tn=1) total_logical_steps=1000000000000 zero_shortcuts=0
-```
-- **Every query:** `blind_calls = 1 (t1=0, tn=1)` for `1,000,000,000,000` logical steps.
-- **Total wall-clock time:** `59 ms` across all 5 trillion logical steps.
+### Measured Result (`46.6 ms` total)
+- `eval[0] = (1, 1, 1000000000000, 0)` — `blind_calls = 1 (tn=1)`, `total_logical_steps = 1000000000000`
+- `eval[1] = 1000000000000` — `blind_calls = 1 (tn=1)`, `total_logical_steps = 1000000000000`
+- `eval[2] = (1, 0, 0, 0)` — `blind_calls = 1 (tn=1)`, `total_logical_steps = 1000000000000`
+- `eval[3] = (0, 1, 0, 0, 1)` — `blind_calls = 1 (tn=1)`, `total_logical_steps = 1000000000000`
+- `eval[4] = (1, 0, 1, 1, 0)` — `blind_calls = 1 (tn=1)`, `total_logical_steps = 1000000000000`
+- **Total wall-clock time:** `46.6 ms` across all 5 trillion logical steps.
 
 ---
 
 ## 5. Symbolic Tower Interop (`symbolic-lid 49893849`)
 
-Decodes Limb `LID(49893849)` directly into a Pimp `Expr`, translates into `Limb` via `NatToLimb::BalancedBinary`, and invokes `Limb`'s symbolic tower analyzer (`Engine::symbolic_tree`) to evaluate the hyper-exponential Church numeral $2^{2^{50331648}}$ modulo `7` and `1000` without materializing its digits.
+Decodes Limb `LID(49893849)` directly into a Pimp `Expr`, translates into `Limb` via `NatToLimb::BalancedBinary`, and invokes `Limb`'s symbolic tower analyzer (`Engine::symbolic_tree`) to evaluate the hyper-exponential Church numeral $2^{2^{50331648}}$ modulo `7` and `1000` without materializing its digits. In `Pimp v0.3.0`, `SymbolicTowerResult` adds `size_rank` and uses `Option<u64>` for `mod_7` / `mod_1000` (rendering `-` in CLI / `null` in JSON when unavailable).
 
 ### Command
 ```powershell
 .\target\release\pimp.exe symbolic-lid 49893849
 ```
 
-### Measured Result (`7 ms`)
+### Measured Result (`9.4 ms`)
 ```text
 LID(49893849):
   is_church = true
   label     = N(2^(2^50331648))
+  size_rank = >2^(2^50331648)
   exact     = -
   mod_7     = 2
   mod_1000  = 936
@@ -161,46 +150,73 @@ LID(49893849):
 
 ---
 
-## 6. Large-Scale `eid-v1` Normal-Form Census (`census-eid 0 100000`)
+## 6. Large-Scale `eid-v1` Normal-Form Census — 100k & 1 Million EIDs
 
-Evaluates the first `100,000` closed `eid-v1` expressions (`0 .. 100000`) in parallel via `rayon` with thread-local reusable `EvalSession`s (`Limb` for `Nat`-free terms + `DagEngine` with `nat_const_lam` and `Repeat` fusion for `Nat`-bearing terms).
+In `Pimp v0.3.0`, the parallel `rayon` census combines **94 pure-$\beta$ (zero-$\eta$) affine progression rules** (`crates/pimp-eval/src/affine.rs`: 86 `OnceLock` mod-216 bucketed table rules + 8 inline `Nat` / `λ^{1..=7}. Nat` lanes + 28 `λ^{1..=7}. Var` leaves), a **zero-allocation `u64` `ChunkAcc`**, and an **`8,192`-node `DagEngine::to_expr` cap**, backed by thread-local reusable `EvalSession`s.
 
-### Command
+### 6.1 100k Census (`census-eid 0 100000`) — `165.3 ms` (`~605k EIDs/s`, `1.72×` faster than `v0.2.0`'s `285 ms`)
 ```powershell
 .\target\release\pimp.exe census-eid 0 100000
 ```
+- **Affine hit rate:** `70.27%` on `0..100,000` (`68.93%` resolved with zero AST decode and zero evaluation; all 94 rules exhaustively verified bit-for-bit on `0..20,000` against both `eval_eid` and `DagEngine`).
+- **Resolution:** **`100.00%` resolved** (`99,980` normal forms + `20` cycles, **`0` `step_limits`**, **`0` `node_limits`**, **`0` `expand_limits`**), `distinct_nf_eids = 57,103`.
 
-### Measured `v0.2.0` Census Result (`285 ms` — `~351,000 EIDs/s`, `100.00%` resolved)
+### 6.2 1 Million Census (`census-eid 0 1000000`) — `2.06 s` (`~486k EIDs/s`, `99.9936%` resolved)
+```powershell
+.\target\release\pimp.exe census-eid 0 1000000
+```
+
 ```text
-census-eid [0 .. 100000):
-  normal_forms       = 99980 / 100000
-  cycles             = 20
-  direct_nat_nf      = 40833
-  church_nat_read    = 64693
-  distinct_nf_eids   = 57117
-  step_limits        = 0
+census-eid [0 .. 1000000):
+  normal_forms       = 999699 / 1000000
+  cycles             = 237
+  direct_nat_nf      = 414788
+  church_nat_read    = 638001
+  distinct_nf_eids   = 571260
+  step_limits        = 64
   node_limits        = 0
   expand_limits      = 0
-  max_steps_seen     = 2147483648
   top_classes:
-    #1: count=19766 nf_id=0 min_id=0 fmt=λv0. v0
-    #2: count=3474 nf_id=12 min_id=10 fmt=λv0. λv1. v1
-    #3: count=2281 nf_id=2 min_id=2 fmt=0
-    #4: count=979 nf_id=9 min_id=9 fmt=λv0. 0
-    #5: count=860 nf_id=75 min_id=75 fmt=λv0. λv1. λv2. v2
+    #1: count=183530 nf_id=0  fmt=λv0. v0
+    #2: count=34309  nf_id=12
+    #3: count=22974  nf_id=2
+    #4: count=9811   nf_id=9
+    #5: count=8511   nf_id=75
 ```
-- **100.00% resolved in `285 ms`:** `99,980` exact normal forms + `20` `O(1)` `Reentry` cycles, **`0` `step_limits`**, **`0` `node_limits`**, **`0` `expand_limits`**.
 
 ---
 
-## 7. Canonical `PID -> LID` Compilation & `speed_parity` Regression Suite
+## 7. Unified Formal Prover (`pimp prove`)
 
-The integration test suite `crates/pimp-eval/tests/speed_parity.rs` (run automatically by `cargo test --workspace` and `scripts/verify_all.ps1`) verifies Pimp's zero-overhead parity against raw `Limb` and raw `Blind` across three suites:
+`crates/pimp-eval/src/prove_bridge.rs` connects both formal proof engines under one CLI and RPC surface (`pimp prove` / RPC `prove`), cleanly separating uncertified runtime `EvalStatus::Cycle` from Lean-certified `EvalStatus::NonTerminating`:
+
+### Commands
+```powershell
+# Prove Omega (LID 441) divergence via Limb BlcVerify.lean (14 tags, BIx, BT2, EagerSmartDemand):
+.\target\release\pimp.exe prove lid 441
+
+# Prove Blind counter (PID 16669) guard register x1 never reaches 0 via Blind Pool + Lean 4 export (19 ProofAxiom variants):
+.\target\release\pimp.exe prove pid 16669 1,1,0,0 1
+```
+
+### Live Measured Results
+- **`pimp prove lid 441` ($\Omega$):**
+  - `verdict = NonTerminating`, `backend = limb_prove_tree`, `cert_tag = table(curated)`
+  - Emits full `BlcVerify.lean` certificate payload (`T 1 0 1 ... / B 010001101000011010 0 0`).
+- **`pimp prove pid 16669 1,1,0,0 1` (guarded counter with open guard `x1 = 1`):**
+  - `verdict = NonTerminating`, `backend = blind_pool`, `cert_tag = blind_never(no_consumer)`
+  - Emits complete standalone Lean 4 theorem: `theorem never_zero (t : Nat) : (runSteps t initState).x1 > 0`.
+
+---
+
+## 8. Canonical `PID -> LID`, Certified `--golf` & 4-Suite `speed_parity` Regression Suite
+
+The integration test suite `crates/pimp-eval/tests/speed_parity.rs` (run automatically by `cargo test --workspace` and `scripts/verify_all.ps1`) verifies Pimp's zero-overhead parity against raw `Limb` and raw `Blind` across **four** suites:
 
 1. **Suite A — Pure Functional (`Pimp::EvalSession` vs raw `Limb::Engine`):**
    - Exact bit-for-bit parity on `LID 0..10,000` (`EvalSession::eval_lid` == raw `Limb::Engine::normalize`).
    - Exact parity on `3,000` `Nat`-free `eid-v1` expressions (`EvalSession::eval_expr_fast` == raw `Limb::Engine::normalize_tree`, matching exact step counts and normal forms).
-   - Symbolic tower parity on `LID(49893849)` (`mod_7 == 2`, `mod_1000 == 936`).
+   - Symbolic tower parity on `LID(49893849)` (`mod_7 == Some(2)`, `mod_1000 == Some(936)`, `size_rank == ">2^(2^50331648)"`).
    - Exact $O(1)$ symbolic Church arithmetic on $10^{50}$ `$add` and `$mul`.
 2. **Suite B — Blind Home Turf (`FastBlindPlan` vs raw `Blind::Pool`):**
    - `$poly(7, 5) == 54`, `$twice($inc, 40) == 42`, `$quot_and_rem_plus_one(43, 5) == (9, 3)`, `Fib(16,000)` (`T = 16,000`, 11,107-bit `F_16000`), and `T = 10^12` counter (`PID 16669`): every workload executes in **`blind_calls == 1`** matching raw `Blind::Pool::evaluate` bit-for-bit.
@@ -208,6 +224,8 @@ The integration test suite `crates/pimp-eval/tests/speed_parity.rs` (run automat
 3. **Suite C — Bit-for-Bit `PID -> LID` & `PEID -> LID` Parity (`Limb == Blind`):**
    - Compiles canonical 3-register `$add` (`(0||2); (1||2)`) to **`19` normal-form `limb_codec::Node`s**.
    - Verifies **100% bit-exact parity (`Limb == Blind`)** on **`PID 1..=50`**, `PID(415)`, and canonical `$dup`, `$add`, `$sub`, `$mul`, `$fib`, `$counter` across diverse register input vectors (`>= 500` exact register checks), plus `PID -> LID -> Limb` tape roundtrips and multi-PID `PEID -> LID` end-to-end checks.
+4. **Suite D — Certified Pure-$\beta$ `--golf` Semantic Parity (`Limb == Blind` before & after `--golf`):**
+   - Runs `golf_pid` (`Limb::golf_tree` + `Links.lean`, pure-$\beta$ only, zero $\eta$) on `$add` and `PID 19`, verifying bit-for-bit `Limb == Blind` semantic parity before and after compression.
 
 ### Command
 ```powershell

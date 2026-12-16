@@ -1,17 +1,18 @@
-# Operational Semantics & Unified `.xd` Surface Language (`Pimp v0.2.0`)
+# Operational Semantics & Unified `.xd` Surface Language (`Pimp v0.3.0`)
 
-- **Release Version:** `v0.2.0` (core `eid-v1` / `fid-v1` / `peid-v1` / `pfid-v1` codecs remain frozen at `v0.1.0` with zero breaking changes)
-- **Dual Execution Engines:** `Limb v0.7.0` (pure-$\beta$ partial evaluator, `Y`-safe optimizer & symbolic tower analyzer) + `Blind v2.7.0` (persistent `Pool`, `RegionIr` fusion, `first_zero_until` & counter-machine accelerator)
+- **Release Version:** `v0.3.0` (core `eid-v1` / `fid-v1` / `peid-v1` / `pfid-v1` codecs remain frozen at `v0.1.0` with zero breaking changes)
+- **Dual Execution & Proof Engines:** `Limb v0.8.0` (pure-$\beta$ partial evaluator, `Y`-safe optimizer, symbolic tower analyzer, `golf_tree` + `Links.lean`, and `limb_prove::tree::prove_tree` + `BlcVerify.lean`) + `Blind v2.9.0` (persistent `Pool`, `RegionIr` fusion, multi-call `loop` body fusion, `first_zero_until`, `prove_never_region_certificate` / Lean 4 theorem export & counter-machine accelerator)
 
 ---
 
 ## 1. Core Philosophy
 
-`Pimp` unifies the two canonical computable universes of **Limb** (pure-$\beta$ $\lambda$-calculus, `LID`) and **Blind** (canonical TIPL counter machines, `PID`) under four strict invariants:
+`Pimp` unifies the two canonical computable universes of **Limb** (pure-$\beta$ $\lambda$-calculus, `LID`) and **Blind** (canonical TIPL counter machines, `PID`) under five strict invariants:
 1. **Zero floating-point arithmetic (`0` floats).** Every number is an exact arbitrary-precision natural (`u64`, `BigUint`, or symbolic `SymNat`).
 2. **Zero built-in arithmetic operators.** There is no `+`, `-`, `*`, `/`, or `^` syntax in `.xd`. Arithmetic is expressed either as pure Church $\lambda$-functions or as imported canonical Blind TIPL `program`s.
 3. **Pure-$\beta$ semantics without $\eta$-conversion.** `I` (`λx. x`) and `1` (`Nat(1)` $\equiv \lambda f.\,\lambda x.\, f x$) are distinct $\beta$-normal forms (`Pimp.Semantics.id_ne_one`) even though they agree extensionally on two arguments (`I f x = f x = 1 f x`).
 4. **Canonical integer identity.** Every pure or bridged expression, function, and Blind program compiles to an exact, gapless natural-number ID (`EID`, `FID`, `PEID`, `PFID`, `PID`).
+5. **Certified `NonTerminating` honesty (Sacred Invariant #5).** `EvalStatus::Cycle` (uncertified runtime cycle returned by `EvalSession::eval_expr_fast`) is cleanly distinct from Lean-certified `EvalStatus::NonTerminating`. Divergence is reported as `EvalStatus::NonTerminating` only when formally certified — via `EvalSession::prove_expr_if_open` / `limb_prove::tree::prove_tree` (`BlcVerify.lean`) or Blind's `Pool::first_zero_until` returning `StopResult::Never` (Rule B4).
 
 ---
 
@@ -64,7 +65,14 @@ In `pimp-eval`'s hash-consed iterative DAG evaluator (`DagEngine`):
     $$\mathsf{Nat}(a)\; (\mathsf{Nat}(b)\; f)\; x \;\longrightarrow\; \mathsf{Repeat}(a \cdot b,\, f)\; x \;\equiv\; f^{a \cdot b}(x)$$
     (proved sound in pure-$\beta$ by `Pimp.Semantics.repeat_compose_sound`).
   - Adjacent repeats over the same function fuse additively: `Repeat(a, f) (Repeat(b, f) x) -> Repeat(a + b, f) x`, and `Repeat(k, AddK(c)) -> AddK(k * c)`.
-  - Cycle detection runs directly on the hash-consed memoization cache (`CacheEntry::InProgress` $\implies$ `DagStatus::Cycle`).
+  - Cycle detection runs directly on the hash-consed memoization cache (`CacheEntry::InProgress` $\implies$ `DagStatus::Cycle`, mapped to `EvalStatus::Cycle`).
+  - `DagEngine::to_expr` enforces an explicit **`8,192`-node** materialization cap so exponentially shared DAGs never OOM during AST reconstruction.
+
+### 2.4 Pure-$\beta$ Affine Progression Census Fast Path (`affine.rs`)
+Exploiting the `eid-v1` Affine Progression Theorem (`FORMAT.md` Section 2.3), `crates/pimp-eval/src/affine.rs` implements **94 pure-$\beta$ (zero-$\eta$) affine progression rules** for closed `eid-v1` census acceleration:
+- **86 `OnceLock` mod-216 bucketed table rules** + **8 inline `Nat` / `λ^{1..=7}. Nat` lanes** + **28 `λ^{1..=7}. Var` leaves**, combined with a zero-allocation `u64` `ChunkAcc` aggregator in the parallel `rayon` census engine.
+- Key rules (such as `36*q + 1` $\leftrightarrow$ `I T`, `18*q + 7` $\leftrightarrow$ `0 T`, and `72*q + 33` $\leftrightarrow$ `λv0. 0 T`) are formally proved in `lean/Pimp/Affine.lean` (17 audited theorems), and all 94 rules are exhaustively verified bit-for-bit on `0..20,000` against both `eval_eid` and `DagEngine`.
+- On `0..100,000`, the affine layer achieves a **`70.27%` hit rate** (`68.93%` resolved with zero AST decode and zero evaluation), driving `census-eid 0 100000` to `165.3 ms` (`~605k EIDs/s`) and `census-eid 0 1000000` to `2.06 s` (`~486k EIDs/s`).
 
 ---
 
@@ -119,7 +127,7 @@ To iterate a Blind machine $P_i$ without stepping through Pimp's $\lambda$-evalu
 - **Rule B3 (Bounded guarded `for (n) while (r_g)` early-stop acceleration):**
   Whenever `Nat(n)` iterates a recognized guarded Blind stepper over register $g \in \{0, \dots, W - 1\}$:
   $$\mathsf{Nat}(n)\; \big(\lambda s.\; (s\, \pi_g)\; (\lambda\_.\; s\, P_i)\; s\big)\; S_0 \;\longrightarrow\; S_{t^*}$$
-  `pimp-eval` dispatches a **single** `Blind::Pool::evaluate(P_i, init, T = n, Some(g))` call (`blind_tn_calls += 1`). Execution stops at the exact first tick $t^* \le n$ where register $r_g = 0$ (accounting for the exact elapsed `res.steps = t^*`), rather than running all $n$ ticks.
+  `pimp-eval` dispatches a **single** `Blind::Pool::evaluate(P_i, init, T = n, Some(g))` call (`blind_tn_calls += 1`). Execution stops at the exact first tick $t^* \le n$ where register $r_g = 0$; both Rule B3 and fused `FastBlindPlan` (`eval_fast_plan`) account for exact early-stop steps by summing `res.steps.to_biguint()` (e.g., `14` on `$collatz_until_halt(27, 10^12)`), rather than the outer bound $n$.
 - **Rule B4 (Unbounded guarded `while (r_g)` acceleration & certified `EvalStatus::NonTerminating`):**
   Whenever the canonical 11-node Curry fixpoint combinator $Y = \lambda f.\, (\lambda x.\, f\, (x\, x))\, (\lambda x.\, f\, (x\, x))$ drives a recognized guarded Blind stepper over register $g$:
   $$Y\; \big(\lambda \text{rec}.\, \lambda s.\; (s\, \pi_g)\; (\lambda\_.\; \text{rec}\, (s\, P_i))\; s\big)\; S_0$$
@@ -128,12 +136,12 @@ To iterate a Blind machine $P_i$ without stepping through Pimp's $\lambda$-evalu
   - `StopResult::Found(t)` ($t > 0$) $\implies$ dispatches one `Blind::Pool::evaluate(P_i, init, T = t, Some(g))` call returning $S_t$.
   - `StopResult::Never` $\implies$ Blind's exact phase/invariant prover certifies that $r_g$ never reaches `0`; Pimp immediately halts with certified **`EvalStatus::NonTerminating`** (`blind_calls += 1`).
   - `StopResult::UpTo(_)` $\implies$ returns `EvalStatus::StepLimit`.
-  For general (non-single-PID) `Y` loops — such as Euclidean `$gcd` calling `$divmod` inside `while (b)` — `step_bridged` evaluates the loop state strictly and iterates without building deep unrolled thunk stacks.
+  For general (non-single-PID) first-order `while` loops — such as Euclidean `$gcd` calling `$divmod` inside `while (b)` — `loop_fuse.rs` fuses the entire loop body into a single `FastBlindPlan` with `stop_var: Some(g)` and `StepSpec::Unbounded`, dispatching directly into `Blind::Pool::first_zero_until` in **1 Blind call** (Section 6.2). Any remaining higher-order `Y` loops fall back cleanly to `step_bridged` strict iterative evaluation without building deep unrolled thunk stacks.
 - **Zero-conservation $O(1)$ shortcut:** For unguarded `stop = None` calls where all $W$ initial register values are `0`, `BlindRuntime` / `BorrowedBlindRuntime` returns `[0; W]` in $O(1)$ without invoking `Blind::Pool` (`zero_shortcuts += 1`, preserving Blind's exact zero-state conservation invariant).
 
 ---
 
-## 5. Unified `.xd` Surface Language (`v0.2.0`)
+## 5. Unified `.xd` Surface Language (`v0.3.0`)
 
 A single `.xd` file freely mixes Blind TIPL `program` blocks, Pimp `function` definitions (including unified `loop` control flow), `$global` definitions, `import` statements, and `eval` queries inside one shared `$`-prefixed top-level symbol namespace (duplicate `$`-names are rejected).
 
@@ -188,10 +196,10 @@ A single orthogonal `loop` construct binds $m \ge 1$ state variables in a functi
 
 | Idiom | `.xd` Surface Syntax | Lowered Canonical Pure-$\beta$ / Bridged Term | Runtime Dispatch |
 |---|---|---|---|
-| **Bounded `for`** | `a, b = loop(e0, e1) for (n) { ... return ... }` | `n step s0` | Direct Blind Rule **B1** (`T = n`) or iterative Church iteration |
-| **Bounded + guarded `for..while`** | `a, b = loop(e0, e1) for (limit) while (c) { ... return ... }` | `limit (λs. cond(s) (λ_. step s) s) s0` | Direct Blind Rule **B3** (`Pool::evaluate(..., Some(g))`) or guarded iteration |
+| **Bounded `for`** | `a, b = loop(e0, e1) for (n) { ... return ... }` | `n step s0` | Direct Blind Rule **B1** / multi-call `loop_fuse.rs` `FastBlindPlan` (`T = n`, 1 `Pool` call) or Church iteration |
+| **Bounded + guarded `for..while`** | `a, b = loop(e0, e1) for (limit) while (c) { ... return ... }` | `limit (λs. cond(s) (λ_. step s) s) s0` | Direct Blind Rule **B3** / `FastBlindPlan` with `stop_var: Some(g)` (`Pool::evaluate(..., Some(g))`, exact `res.steps`) |
 | **Conditional `if`** | `a, b = loop(a, b) for (1) while (cond) { return b, a }` | `1 (λs. cond (λ_. step s) s) s0` (zero Curry `Y`) | $O(1)$ via `nat_const_lam_sound` (`cond = 0` skips; `cond >= 1` runs once) |
-| **Unbounded `while`** | `a, b = loop(a, b) while (b) { q, r = $divmod(a, b); return b, r }` | `Y (λrec s. cond(s) (λ_. rec (step s)) s) s0` | Direct Blind Rule **B4** (`first_zero_until` + certified `NonTerminating`) or strict iterative `Y` |
+| **Unbounded `while`** | `a, b = loop(a, b) while (b) { q, r = $divmod(a, b); return b, r }` | `Y (λrec s. cond(s) (λ_. rec (step s)) s) s0` | Direct Blind Rule **B4** / multi-call `loop_fuse.rs` `FastBlindPlan` with `StepSpec::Unbounded` (`first_zero_until` + certified `NonTerminating`) or strict iterative `Y` |
 
 Key compiler invariants (`pimp-xd::loop_compile`):
 1. **Zero format changes:** Every `loop` lowers exclusively to canonical `PEID`/`PFID` lambda + `Nat` + `PID` terms (using the 11-node Curry `Y` combinator only for unbounded `while`), preserving exact bijective roundtripping through `encode_pfid`/`decode_pfid`.
@@ -209,9 +217,9 @@ Key compiler invariants (`pimp-xd::loop_compile`):
 
 ---
 
-## 6. `XdSession` 3-Tier Fast Dispatch & Dual-Engine Pipeline (`v0.2.0`)
+## 6. `XdSession` 3-Tier Fast Dispatch, Multi-Call Loop Fusion & Unified Prover (`v0.3.0`)
 
-In `Pimp v0.2.0`, `XdSession` (`pimp-xd::runtime`) maintains a single persistent `Blind::Pool`, a warm `EvalSession` (`Limb::Engine` + `DagEngine`), cached `RegionIr`s (`ir_by_pid`), and pre-compiled zero-closure `FastBlindPlan`s (`pimp-eval::blind_fuse`) for every fusible `$function`, routing every evaluation through a deterministic **3-tier dispatch pipeline**:
+In `Pimp v0.3.0`, `XdSession` (`pimp-xd::runtime`) maintains a single persistent `Blind::Pool`, a warm `EvalSession` (`Limb::Engine` + `DagEngine`), cached `RegionIr`s (`ir_by_pid`), and pre-compiled zero-closure `FastBlindPlan`s (`pimp-eval::blind_fuse` + `pimp-eval::loop_fuse`) for every fusible `$function` (including multi-call `for`, `for..while`, and unbounded `while` loops), routing every evaluation through a deterministic **3-tier dispatch pipeline**:
 
 ```text
   .xd source ──▶ parse + compile ──▶ XdSession (warm EvalSession + persistent Pool + FastBlindPlan cache)
@@ -219,22 +227,23 @@ In `Pimp v0.2.0`, `XdSession` (`pimp-xd::runtime`) maintains a single persistent
     ┌───────────────────────────────────────┴────────────────────────────────────────┐
     ▼                                       ▼                                        ▼
   Tier 0A: Pure Pimp                   Tier 0B: Direct FastBlindPlan            Tier 1 & 2: Bridged Pipeline
-  (pids.is_empty())                    (saturated $prog or cached $fn)          (higher-order / composed / while)
+  (pids.is_empty())                    (saturated $prog, $fn, or fused loop)    (higher-order / composed / Y)
     │                                       │                                        │
     ▼                                       ▼                                        ▼
-  EvalSession::eval_expr_fast          eval_fast_plan on persistent Pool        Stage 1: Limb v0.7.0 Partial Eval
+  EvalSession::eval_expr_fast          eval_fast_plan on persistent Pool        Stage 1: Limb v0.8.0 Partial Eval
   - Nat-free -> Limb Engine            - Zero lambda closures                   - Abstract Curry Y at Var(p)
-  - Nat-bearing -> DagEngine           - <= 1 Blind::Pool::evaluate call        - Abstract Nat(c) at p + has_y
-  - Auto DAG & symbolic escalation     - fused_blind_hit = true                 - Erase closures without unrolling Y
-                                                                                - Restore Nat(c) & Curry Y
-                                                                                     │
+  - Nat-bearing -> DagEngine           - <= 1 Blind::Pool call (T=1, T=n,       - Abstract Nat(c) at p + has_y
+  - Cycle vs prove_expr_if_open          stop_var, or StepSpec::Unbounded)      - Erase closures without unrolling Y
+  - Auto DAG & symbolic escalation     - Exact res.steps.to_biguint()           - Restore Nat(c) & Curry Y
+                                       - fused_blind_hit = true                      │
                                                                                      ▼
                                                                                 Tier 1: try_fuse_expr_to_plan
                                                                                 - Inline first-order PID pipelines
-                                                                                - 3-pass TIPL optimizer:
-                                                                                  (liveness, move coalesce, cone prune)
+                                                                                  & multi-call loop bodies (loop_fuse)
+                                                                                - 3-pass TIPL optimizer + 4-phase
+                                                                                  invariant/scratch-drain epilogue
                                                                                 - Intern RegionIr -> 1 Pool call!
-                                                                                     │ (if higher-order / while)
+                                                                                     │ (if higher-order / non-fusible)
                                                                                      ▼
                                                                                 Tier 2: BorrowedBlindRuntime (persistent Pool)
                                                                                 - Rules B1/B2 (T=n), B3 (for..while),
@@ -245,14 +254,31 @@ In `Pimp v0.2.0`, `XdSession` (`pimp-xd::runtime`) maintains a single persistent
 ### 6.1 Stage 1 `Y`-Abstraction in `Limb` (`limb_bridge.rs`)
 Before invoking `Limb::Engine::normalize_tree` (50,000 steps / 65,536 nodes) or `normalize_dag_tree`, `prepare_for_limb` scans for canonical 11-node Curry `Y` subtrees (`is_curry_y_at`) and abstracts every occurrence into a single opaque free variable at `Var(context)` (shifting `Nat` abstraction levels to `nat_base = context + has_y` and preserving opaque `PID`s at `0..context`). `Limb` then erases all surrounding higher-order combinators (`$twice`, `$compose`, `$mul`, currying, dead code) without ever unrolling `Y` or unfolding any `Nat`, and `restore_from_limb` restores `Nat(c)` leaves and `Y` subtrees losslessly at each local depth.
 
-### 6.2 `FastBlindPlan` `RegionIr` Fusion (`blind_fuse.rs`)
-Both at `$function` definition time (`try_build_func_plan`) and after Stage 1 `Limb` partial evaluation (`try_fuse_expr_to_plan`), `pimp-eval::blind_fuse` recognizes first-order compositions of Blind `PID`s (including multi-call pipelines such as `$poly(x, y) = $add($mul(x, x), y)` or `$quot_and_rem_plus_one`) and lowers them into a single zero-closure `FastBlindPlan` (`SinglePid` or `Fused`):
-- Reconstructs remapped TIPL AST nodes from each referenced `RegionIr` (`region_to_nodes`), wires inputs/constants/outputs, and runs a **3-pass TIPL optimizer** (`optimize_fused_nodes`):
+### 6.2 `FastBlindPlan` `RegionIr` Fusion & Multi-Call `loop` Body Fusion (`blind_fuse.rs`, `loop_fuse.rs`)
+Both at `$function` definition time (`try_build_func_plan`) and after Stage 1 `Limb` partial evaluation (`try_fuse_expr_to_plan`), `pimp-eval::blind_fuse` and `pimp-eval::loop_fuse` lower first-order Blind compositions and loops into a single zero-closure `FastBlindPlan` (`SinglePid` or `Fused`) generalized with **`stop_var: Option<usize>`** and **`StepSpec::Unbounded`** (dispatched via `Blind::Pool::first_zero_until`):
+- **Acyclic multi-call pipelines (`blind_fuse.rs`):** Reconstructs remapped TIPL AST nodes from each referenced `RegionIr` (`region_to_nodes`), wires inputs/constants/outputs, and runs a **3-pass TIPL optimizer** (`optimize_fused_nodes`):
   1. Backward liveness pruning (`live_rows`)
   2. Single-use move coalescing (`coalesce_moves`)
   3. Flat L0 cone dead-op pruning (`cone_prune_flat` via `blind_ir::prune_cone_dead_ops`)
-- Interns the fused `RegionIr` in the persistent `Blind::Pool` so every call executes in **1 `Blind::Pool::evaluate` call** with zero closure allocation (`fused_blind_hit = true`).
+- **Multi-call `loop` body fusion (`loop_fuse.rs`):** Fuses **any** first-order `loop` body — `for`, `for..while`, or unbounded `while`, scalar (`m = 1`) or tuple (`m >= 2`), including multi-call Blind pipelines (e.g., `$fib_add_loop`: `s = $add(a, b); return b, s`), CPS tuple destructuring (e.g., Euclidean `$gcd`: `q, r = $divmod(a, b); return b, r`), outer invariant `Param`s, and body `Nat` constants — into **ONE single step `RegionIr`** using a **4-phase invariant-preserving scratch-draining epilogue**:
+  1. **Prologue split** (preserve state & outer invariants across body reads)
+  2. **Body dead-output pruning** (discard unread call outputs early)
+  3. **Phase 1 — Save next state to temps** (stage next iteration's live state vector)
+  4. **Phase 2 — Deterministic scratch draining** (zero all body scratch/dead registers before the next tick)
+  5. **Phase 3 — Restore temps to state** (commit next state into canonical loop registers)
+  6. **Phase 4 — Restore invariants** (re-establish outer `Param` / `Nat` constant registers for the next iteration)
+- Interns the fused `RegionIr` in the persistent `Blind::Pool` so every call — including `$fib_add_loop(100)` and `$gcd(1071, 462)` — executes in **1 `Blind::Pool` call** with zero closure allocation (`fused_blind_hit = true`) and exact early-stop step accounting (`res.steps.to_biguint()`).
 - Canonical `Blind` `PID` encoding of a fused plan is deferred lazily on demand (`compile_plan_to_pid` / `XdSession::compile_function_to_pid`), adding zero encoding overhead on hot execution paths.
 
-### 6.3 Standalone Symbolic Tower Analysis
-For standalone pure `LID` symbolic analysis (`pimp symbolic-lid <LID>`), `pimp-eval::eval_lid_symbolic` decodes the `LID` directly into a Pimp `Expr`, translates any `Nat`s via `NatToLimb::BalancedBinary`, and invokes `Limb`'s symbolic tower engine (`Engine::symbolic_tree`), reporting exact labels, `mod_7`, `mod_1000`, and DAG work units.
+### 6.3 Unified Formal Prover (`prove_bridge.rs`) & Certified `--golf` Compression
+`crates/pimp-eval/src/prove_bridge.rs` exposes unified formal termination/non-termination proving and certified pure-$\beta$ compression across both engines (`wasm32`-clean, zero floats):
+- **Pure-$\beta$ / `Limb` Prover (`prove_eid`, `prove_lid`, `EvalSession::prove_expr_if_open`):**
+  - Invokes `limb_prove::tree::prove_tree` (`BlcVerify.lean` 14 proof tags, `BIx`, `BT2`, `EagerSmartDemand`) and emits standalone `BlcVerify.lean` certificate payloads (e.g. `pimp prove lid 441` for $\Omega$ returns `verdict = NonTerminating`, `backend = limb_prove_tree`, `cert_tag = table(curated)`).
+  - `EvalSession::prove_expr_if_open` upgrades an uncertified `EvalStatus::Cycle` to Lean-certified `EvalStatus::NonTerminating` only when `prove_tree` succeeds, preserving Sacred Invariant #5.
+- **Blind TIPL Prover (`prove_blind_stop`):**
+  - Invokes `blind_core::Pool::first_zero_until` + `prove_never_region_certificate` / `export_lean4_region_theorem` (covering 19 `ProofAxiom` variants), emitting complete standalone Lean 4 theorems (e.g. `pimp prove pid 16669 1,1,0,0 1` returns `verdict = NonTerminating`, `backend = blind_pool`, `cert_tag = blind_never(no_consumer)`, with `theorem never_zero (t : Nat) : (runSteps t initState).x1 > 0`).
+- **Certified Pure-$\beta$ `--golf` Compression (`golf_pid`, `golf_peid`):**
+  - Compresses compiled `PID -> LID` or `PEID -> LID` terms via `Limb::golf_tree` under `GolfMetric::{Nodes, Blc, Lid}` using **pure-$\beta$ steps only (zero $\eta$)** and emits `Links.lean` equivalence certificates.
+
+### 6.4 Standalone Symbolic Tower Analysis
+For standalone pure `LID` symbolic analysis (`pimp symbolic-lid <LID>`), `pimp-eval::eval_lid_symbolic` decodes the `LID` directly into a Pimp `Expr`, translates any `Nat`s via `NatToLimb::BalancedBinary`, and invokes `Limb`'s symbolic tower engine (`Engine::symbolic_tree`), returning `SymbolicTowerResult` with `is_church`, `label`, `size_rank` (e.g. `>2^(2^50331648)` on `LID 49893849`), `value_exact`, nullable `mod_7: Option<u64>` and `mod_1000: Option<u64>` (rendered as `-` in CLI and `null` in JSON rather than silent `0` on `None`), and DAG `work` units.

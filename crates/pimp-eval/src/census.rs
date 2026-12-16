@@ -18,7 +18,7 @@ use pimp_codec::{
 use std::collections::HashMap;
 
 #[cfg(not(target_arch = "wasm32"))]
-const CHUNK_SIZE: u64 = 4_096;
+const CHUNK_SIZE: u64 = 8_192;
 const TOP_K: usize = 10;
 
 /// One equivalence class of input IDs normalizing to the same canonical normal form.
@@ -57,29 +57,50 @@ struct ChunkAcc {
     direct_nat_nf: u64,
     church_nat_readable: u64,
     max_steps_seen: usize,
-    /// `nf_eid -> (count, min_src_id)`
-    classes: HashMap<BigUint, (u64, BigUint)>,
+    /// `nf_eid -> (count, min_src_id)` (zero-alloc `u64` fast map + `BigUint` fallback)
+    classes_u64: HashMap<u64, (u64, u64)>,
+    classes_big: HashMap<BigUint, (u64, BigUint)>,
 }
 
 impl ChunkAcc {
+    #[inline]
+    fn add_class_u64(&mut self, nf_eid: u64, count: u64, min_eid: u64) {
+        self.classes_u64
+            .entry(nf_eid)
+            .and_modify(|(c, m)| { *c += count; if min_eid < *m { *m = min_eid; } })
+            .or_insert((count, min_eid));
+    }
+
     fn add_class(&mut self, nf_eid: BigUint, count: u64, min_eid: BigUint) {
-        self.classes
+        if let (Some(nf), Some(me)) = (nf_eid.to_u64(), min_eid.to_u64()) {
+            self.add_class_u64(nf, count, me);
+            return;
+        }
+        self.classes_big
             .entry(nf_eid)
             .and_modify(|(c, m)| { *c += count; if min_eid < *m { *m = min_eid.clone(); } })
             .or_insert((count, min_eid));
     }
 
+    #[inline]
+    fn record_fast_nat_u64(&mut self, id: u64) {
+        self.normal_forms += 1; self.direct_nat_nf += 1; self.church_nat_readable += 1;
+        self.add_class_u64(id, 1, id);
+    }
+
     fn record_fast_nat(&mut self, id: BigUint) {
+        if let Some(u) = id.to_u64() { self.record_fast_nat_u64(u); return; }
         self.normal_forms += 1; self.direct_nat_nf += 1; self.church_nat_readable += 1;
         self.add_class(id.clone(), 1, id);
     }
 
+    #[inline]
     fn record_affine_normal(&mut self, nf_eid: u64, src_eid: u64, steps: usize, church: bool) {
         self.normal_forms += 1;
         self.max_steps_seen = self.max_steps_seen.max(steps);
         if nf_eid % 3 == 2 { self.direct_nat_nf += 1; self.church_nat_readable += 1; }
         else if church { self.church_nat_readable += 1; }
-        self.add_class(BigUint::from(nf_eid), 1, BigUint::from(src_eid));
+        self.add_class_u64(nf_eid, 1, src_eid);
     }
 
     fn record_limit(&mut self, status: EvalStatus) {
@@ -94,55 +115,87 @@ impl ChunkAcc {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn merge(mut self, other: Self) -> Self {
-        if other.classes.len() > self.classes.len() { return other.merge(self); }
+        if other.classes_u64.len() + other.classes_big.len() > self.classes_u64.len() + self.classes_big.len() {
+            return other.merge(self);
+        }
         self.normal_forms += other.normal_forms; self.cycles += other.cycles;
         self.step_limits += other.step_limits; self.node_limits += other.node_limits;
         self.expand_limits += other.expand_limits; self.direct_nat_nf += other.direct_nat_nf;
         self.church_nat_readable += other.church_nat_readable;
         self.max_steps_seen = self.max_steps_seen.max(other.max_steps_seen);
-        for (nf_eid, (cnt, min_eid)) in other.classes { self.add_class(nf_eid, cnt, min_eid); }
+        for (nf_eid, (cnt, min_eid)) in other.classes_u64 { self.add_class_u64(nf_eid, cnt, min_eid); }
+        for (nf_eid, (cnt, min_eid)) in other.classes_big { self.add_class(nf_eid, cnt, min_eid); }
         self
     }
 
-    fn finalize<F: Fn(&BigUint) -> String>(self, start: BigUint, count: u64, fmt: F) -> CensusReport {
-        let distinct_nf_eids = self.classes.len();
-        let mut top: Vec<(BigUint, u64, BigUint)> = Vec::with_capacity(TOP_K + 1);
-        for (nf_eid, (cnt, min_eid)) in self.classes {
-            let take = top.len() < TOP_K || {
-                let (lnf, lcnt, _) = &top[TOP_K - 1];
-                cnt > *lcnt || (cnt == *lcnt && nf_eid < *lnf)
-            };
-            if take {
+    fn finalize<F: Fn(&BigUint) -> String>(mut self, start: BigUint, count: u64, fmt: F) -> CensusReport {
+        if !self.classes_big.is_empty() && !self.classes_u64.is_empty() {
+            for (nf_u, (cnt, min_u)) in self.classes_u64.drain() {
+                let (nf, me) = (BigUint::from(nf_u), BigUint::from(min_u));
+                self.classes_big.entry(nf).and_modify(|(c, m)| { *c += cnt; if me < *m { *m = me.clone(); } }).or_insert((cnt, me));
+            }
+        }
+        let distinct_nf_eids = self.classes_u64.len() + self.classes_big.len();
+        let mut top_u64: Vec<(u64, u64, u64)> = Vec::with_capacity(TOP_K + 1);
+        for (nf_eid, (cnt, min_eid)) in self.classes_u64 {
+            if top_u64.len() < TOP_K || cnt > top_u64[TOP_K - 1].1 || (cnt == top_u64[TOP_K - 1].1 && nf_eid < top_u64[TOP_K - 1].0) {
+                top_u64.push((nf_eid, cnt, min_eid));
+                top_u64.sort_by(|(na, ca, _), (nb, cb, _)| cb.cmp(ca).then_with(|| na.cmp(nb)));
+                top_u64.truncate(TOP_K);
+            }
+        }
+        let mut top: Vec<(BigUint, u64, BigUint)> = top_u64.into_iter().map(|(n, c, m)| (BigUint::from(n), c, BigUint::from(m))).collect();
+        for (nf_eid, (cnt, min_eid)) in self.classes_big {
+            if top.len() < TOP_K || cnt > top[TOP_K - 1].1 || (cnt == top[TOP_K - 1].1 && nf_eid < top[TOP_K - 1].0) {
                 top.push((nf_eid, cnt, min_eid));
                 top.sort_by(|(na, ca, _), (nb, cb, _)| cb.cmp(ca).then_with(|| na.cmp(nb)));
                 top.truncate(TOP_K);
             }
         }
-        let top_classes = top
-            .into_iter()
-            .map(|(nf_eid, count, min_eid)| EquivClass { sample_fmt: fmt(&nf_eid), nf_eid, count, min_eid })
-            .collect();
+        let top_classes = top.into_iter().map(|(nf_eid, count, min_eid)| EquivClass { sample_fmt: fmt(&nf_eid), nf_eid, count, min_eid }).collect();
         CensusReport {
-            start, count, normal_forms: self.normal_forms, cycles: self.cycles,
-            step_limits: self.step_limits, node_limits: self.node_limits,
-            expand_limits: self.expand_limits, direct_nat_nf: self.direct_nat_nf,
-            church_nat_readable: self.church_nat_readable, distinct_nf_eids,
-            max_steps_seen: self.max_steps_seen, top_classes,
+            start, count, normal_forms: self.normal_forms, cycles: self.cycles, step_limits: self.step_limits,
+            node_limits: self.node_limits, expand_limits: self.expand_limits, direct_nat_nf: self.direct_nat_nf,
+            church_nat_readable: self.church_nat_readable, distinct_nf_eids, max_steps_seen: self.max_steps_seen, top_classes,
         }
     }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn run_chunks<F: Fn(u64, u64) -> ChunkAcc + Sync>(count: u64, eval_chunk: F) -> ChunkAcc {
+fn run_chunks_fold<S: Send, Init: Fn() -> S + Sync, F: Fn(&mut ChunkAcc, &mut S, u64, u64) + Sync>(
+    count: u64, init_state: Init, eval_chunk: F,
+) -> ChunkAcc {
     use rayon::prelude::*;
     let num_chunks = count.div_ceil(CHUNK_SIZE);
     if num_chunks <= 1 {
-        return if count == 0 { ChunkAcc::default() } else { eval_chunk(0, count) };
+        let (mut acc, mut st) = (ChunkAcc::default(), init_state());
+        if count > 0 { eval_chunk(&mut acc, &mut st, 0, count); }
+        return acc;
     }
-    (0..num_chunks)
-        .into_par_iter()
-        .map(|i| eval_chunk(i * CHUNK_SIZE, ((i + 1) * CHUNK_SIZE).min(count)))
+    (0..num_chunks).into_par_iter()
+        .fold(|| (ChunkAcc::default(), init_state()), |(mut acc, mut st), i| {
+            eval_chunk(&mut acc, &mut st, i * CHUNK_SIZE, ((i + 1) * CHUNK_SIZE).min(count));
+            (acc, st)
+        })
+        .map(|(acc, _)| acc)
         .reduce(ChunkAcc::default, ChunkAcc::merge)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn run_chunks_fold<S, Init: Fn() -> S, F: Fn(&mut ChunkAcc, &mut S, u64, u64)>(
+    count: u64, init_state: Init, eval_chunk: F,
+) -> ChunkAcc {
+    let (mut acc, mut st) = (ChunkAcc::default(), init_state());
+    if count > 0 { eval_chunk(&mut acc, &mut st, 0, count); }
+    acc
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn run_chunks<F: Fn(u64, u64) -> ChunkAcc + Sync>(count: u64, eval_chunk: F) -> ChunkAcc {
+    run_chunks_fold(count, || (), |acc, (), lo, hi| {
+        let chunk = eval_chunk(lo, hi);
+        *acc = std::mem::take(acc).merge(chunk);
+    })
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -244,28 +297,27 @@ fn record_session_eval<F: FnOnce(&Expr) -> Option<BigUint>>(
 pub fn census_eids(start: &BigUint, count: u64, context: u64, budget: EvalBudget) -> CensusReport {
     let (fast_nat_ok, affine_ok) = (context == 0 && fast_nat_budget_ok(budget), context == 0 && affine_budget_ok(budget));
     let base_u64 = start.to_u64().filter(|&s| s.checked_add(count.saturating_sub(1)).is_some());
-    let acc = run_chunks(count, |lo, hi| {
-        let (mut acc, mut session) = (ChunkAcc::default(), EvalSession::new(budget));
+    if affine_ok && base_u64.is_some() { let _ = resolve_affine_u64(0); }
+    let acc = run_chunks_fold(count, || EvalSession::new(budget), |acc, session, lo, hi| {
         if let (true, Some(base)) = (affine_ok, base_u64) {
             for offset in lo..hi {
                 let eid_u64 = base + offset;
                 let (eval_eid, extra) = match resolve_affine_u64(eid_u64) {
-                    Some(AffineOutcome::DirectNat { nf_eid }) => { acc.record_fast_nat(BigUint::from(nf_eid)); continue; }
+                    Some(AffineOutcome::DirectNat { nf_eid }) => { acc.record_fast_nat_u64(nf_eid); continue; }
                     Some(AffineOutcome::Normal { nf_eid, steps, church_readable }) => { acc.record_affine_normal(nf_eid, eid_u64, steps, church_readable); continue; }
                     Some(AffineOutcome::Redirect { target_eid, steps }) => (target_eid, steps),
                     None => (eid_u64, 0),
                 };
                 let Ok(expr) = decode_eid_u64_fast(eval_eid, 0) else { continue };
                 let rem = EvalBudget { max_steps: budget.max_steps.saturating_sub(extra), ..budget };
-                record_session_eval_steps(&mut acc, &mut session, &expr, 0, rem, extra, BigUint::from(eid_u64), |e| encode_eid(e, 0).ok());
+                record_session_eval_steps(acc, session, &expr, 0, rem, extra, BigUint::from(eid_u64), |e| encode_eid(e, 0).ok());
             }
         } else {
             for offset in lo..hi {
-                let Some((expr, eid_big)) = next_eid_expr(start, base_u64, offset, context, fast_nat_ok, &mut acc) else { continue };
-                record_session_eval(&mut acc, &mut session, &expr, context, budget, eid_big, |e| encode_eid(e, context).ok());
+                let Some((expr, eid_big)) = next_eid_expr(start, base_u64, offset, context, fast_nat_ok, acc) else { continue };
+                record_session_eval(acc, session, &expr, context, budget, eid_big, |e| encode_eid(e, context).ok());
             }
         }
-        acc
     });
     acc.finalize(start.clone(), count, |nf| format_nf_eid(nf, context))
 }
@@ -273,11 +325,7 @@ pub fn census_eids(start: &BigUint, count: u64, context: u64, budget: EvalBudget
 fn mark_live_assigns(e: &Expr, base: u64, live: &mut [bool]) {
     for n in &e.nodes {
         if let NodeKind::Var(v) = n.kind {
-            if let Some(idx) = v.checked_sub(base).and_then(|d| usize::try_from(d).ok()) {
-                if let Some(slot) = live.get_mut(idx) {
-                    *slot = true;
-                }
-            }
+            if let Some(slot) = v.checked_sub(base).and_then(|d| usize::try_from(d).ok()).and_then(|i| live.get_mut(i)) { *slot = true; }
         }
     }
 }
@@ -290,25 +338,17 @@ fn eval_bound(
 ) -> Result<(Option<Term>, usize), MultiFidStop> {
     let depth = base.checked_add(env.len() as u64).ok_or(MultiFidStop::Limit(EvalStatus::NodeLimit))?;
     if !expr_within_budget(expr, &budget) { return Err(MultiFidStop::Limit(EvalStatus::NodeLimit)); }
-    let bound = subst_env(&Term::from_expr(expr, depth), env);
-    let bound_expr = bound.to_expr(base).ok_or(MultiFidStop::Limit(EvalStatus::NodeLimit))?;
+    let bound_expr = subst_env(&Term::from_expr(expr, depth), env).to_expr(base).ok_or(MultiFidStop::Limit(EvalStatus::NodeLimit))?;
     let res = session.eval_expr_fast(&bound_expr, base, budget);
     if res.is_cycle { return Err(MultiFidStop::Cycle); }
     if res.status != EvalStatus::NormalForm { return Err(MultiFidStop::Limit(res.status)); }
     if !need_term { return Ok((None, res.steps)); }
-    let nf = res.expr.ok_or(MultiFidStop::Limit(EvalStatus::ExpandLimit))?;
-    Ok((Some(Term::from_expr(&nf, base)), res.steps))
+    Ok((Some(Term::from_expr(&res.expr.ok_or(MultiFidStop::Limit(EvalStatus::ExpandLimit))?, base)), res.steps))
 }
 
-fn eval_multi_output_fid(
-    session: &mut EvalSession, func: &Func, context: u64, budget: EvalBudget,
-) -> Result<usize, MultiFidStop> {
-    let base = context
-        .checked_add(func.arity)
-        .filter(|_| func.arity <= budget.max_depth as u64)
-        .ok_or(MultiFidStop::Limit(EvalStatus::NodeLimit))?;
-    let s = func.assigns.len();
-    let mut live = vec![false; s];
+fn eval_multi_output_fid(session: &mut EvalSession, func: &Func, context: u64, budget: EvalBudget) -> Result<usize, MultiFidStop> {
+    let base = context.checked_add(func.arity).filter(|_| func.arity <= budget.max_depth as u64).ok_or(MultiFidStop::Limit(EvalStatus::NodeLimit))?;
+    let (s, mut live) = (func.assigns.len(), vec![false; func.assigns.len()]);
     for ret in &func.returns { mark_live_assigns(ret, base, &mut live); }
     for i in (0..s).rev() { if live[i] { mark_live_assigns(&func.assigns[i], base, &mut live); } }
     let (mut env, mut total_steps) = (Vec::with_capacity(s), 0usize);
@@ -318,82 +358,52 @@ fn eval_multi_output_fid(
         total_steps = total_steps.saturating_add(steps);
         env.push(val.unwrap_or_else(Term::identity));
     }
-    for ret in &func.returns {
-        let (_, steps) = eval_bound(session, ret, base, &env, budget, false)?;
-        total_steps = total_steps.saturating_add(steps);
-    }
+    for ret in &func.returns { total_steps = total_steps.saturating_add(eval_bound(session, ret, base, &env, budget, false)?.1); }
     Ok(total_steps)
 }
 
 /// Run a structural + normalization census over `FID`s `[start, start + count)`.
-/// Single-output `FID`s are lowered and normalized; multi-output `FID`s evaluate shared
-/// assignments once and normalize each output.
 #[must_use]
 pub fn census_fids(start: &BigUint, count: u64, context: u64, budget: EvalBudget) -> CensusReport {
-    let acc = run_chunks(count, |lo, hi| {
-        let mut acc = ChunkAcc::default();
-        let mut session = EvalSession::new(budget);
+    let acc = run_chunks_fold(count, || EvalSession::new(budget), |acc, session, lo, hi| {
         for offset in lo..hi {
             let fid = start + BigUint::from(offset);
             let Ok(func) = decode_fid(&fid, context) else { continue };
             if func.returns.len() == 1 {
-                if let Some(expr) = lower_single_output(&func) {
-                    record_session_eval(&mut acc, &mut session, &expr, context, budget, fid, |e| {
-                        encode_eid(e, context).ok()
-                    });
-                } else {
-                    acc.node_limits += 1;
-                }
+                if let Some(expr) = lower_single_output(&func) { record_session_eval(acc, session, &expr, context, budget, fid, |e| encode_eid(e, context).ok()); }
+                else { acc.node_limits += 1; }
             } else {
-                match eval_multi_output_fid(&mut session, &func, context, budget) {
-                    Ok(steps) => {
-                        acc.normal_forms += 1;
-                        acc.max_steps_seen = acc.max_steps_seen.max(steps);
-                    }
+                match eval_multi_output_fid(session, &func, context, budget) {
+                    Ok(steps) => { acc.normal_forms += 1; acc.max_steps_seen = acc.max_steps_seen.max(steps); }
                     Err(MultiFidStop::Cycle) => acc.cycles += 1,
                     Err(MultiFidStop::Limit(status)) => acc.record_limit(status),
                 }
             }
         }
-        acc
     });
     acc.finalize(start.clone(), count, |nf| format_nf_eid(nf, context))
 }
 
-/// Run an exact structural + normalization census over `PEID`s `[start, start + count)`,
-/// normalizing each bridged expression at its own `context = pids.len()`.
+/// Run an exact structural + normalization census over `PEID`s `[start, start + count)`.
 #[must_use]
 pub fn census_peids(start: &BigUint, count: u64, budget: EvalBudget) -> CensusReport {
     let fast_nat_ok = fast_nat_budget_ok(budget);
-    let acc = run_chunks(count, |lo, hi| {
-        let mut acc = ChunkAcc::default();
-        let mut session = EvalSession::new(budget);
+    let acc = run_chunks_fold(count, || EvalSession::new(budget), |acc, session, lo, hi| {
         for offset in lo..hi {
             let peid = start + BigUint::from(offset);
-            // Law: even PEID has pids = [] and underlying EID = peid / 2 at context = 0.
             if !peid.bit(0) {
                 let eid = &peid >> 1;
-                if fast_nat_ok && is_mod3_eq2(&eid) {
-                    acc.record_fast_nat(peid);
-                    continue;
-                }
+                if fast_nat_ok && is_mod3_eq2(&eid) { acc.record_fast_nat(peid); continue; }
                 let Ok(expr) = decode_eid_auto(&eid, 0) else { continue };
-                record_session_eval(&mut acc, &mut session, &expr, 0, budget, peid, |e| {
-                    encode_eid(e, 0).ok().map(|n| n << 1)
-                });
+                record_session_eval(acc, session, &expr, 0, budget, peid, |e| encode_eid(e, 0).ok().map(|n| n << 1));
             } else {
                 let Ok(BridgedExpr { pids, expr }) = decode_peid(&peid) else { continue };
                 let ctx = pids.len() as u64;
-                record_session_eval(&mut acc, &mut session, &expr, ctx, budget, peid, |nf| {
-                    encode_peid(&BridgedExpr { pids, expr: nf.clone() }).ok()
-                });
+                record_session_eval(acc, session, &expr, ctx, budget, peid, |nf| encode_peid(&BridgedExpr { pids, expr: nf.clone() }).ok());
             }
         }
-        acc
     });
-    acc.finalize(start.clone(), count, |nf| {
-        decode_peid(nf).map_or_else(|_| nf.to_string(), |be| format_bridged_expr(&be))
-    })
+    acc.finalize(start.clone(), count, |nf| decode_peid(nf).map_or_else(|_| nf.to_string(), |be| format_bridged_expr(&be)))
 }
 
 #[cfg(test)]

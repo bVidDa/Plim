@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Runs the complete Pimp v0.2.0 verification gate (7 stages).
+  Runs the complete Pimp v0.3.0 verification gate (7 stages).
 .DESCRIPTION
   Windows PowerShell 5.1 compatible end-to-end verification script:
     1. Zero-float audit (`f32`/`f64` count == 0 across `crates/` and `python/`)
@@ -9,7 +9,7 @@
     4. `cargo check -p pimp-codec -p pimp-eval -p pimp-xd --target wasm32-unknown-unknown`
     5. `python python/pimp/oracle.py`
     6. Rust CLI vs Python oracle differential cross-check on EID/FID/PEID/PFID 0..50
-    7. `.\scripts\verify_lean.ps1` (8 Lean 4.36.0 modules / 54 theorems / 0 sorry)
+    7. `.\scripts\verify_lean.ps1` (9 Lean 4.36.0 modules / 71 theorems / 0 sorry)
   Exits non-zero immediately on any failure.
 #>
 
@@ -50,7 +50,7 @@ try {
     $env:RUSTC_WRAPPER = ""
 
     Write-Host "======================================================================"
-    Write-Host " Pimp v0.2.0 Full Verification Gate"
+    Write-Host " Pimp v0.3.0 Full Verification Gate"
     Write-Host " Repo: $RepoRoot"
     Write-Host "======================================================================"
     Write-Host ""
@@ -288,7 +288,7 @@ print(f"  Differential cross-check passed: EID/FID/PEID/PFID 0..50 ({checked}/{c
     Pass-Step 6 $StepName $StepTimer
 
     # ----------------------------------------------------------------------
-    # Step 7: Lean 4.36.0 formal verification suite (8 modules / 54 theorems)
+    # Step 7: Lean 4.36.0 formal verification suite (9 modules / 71 theorems)
     # ----------------------------------------------------------------------
     $StepName = "Lean 4.36.0 formal verification (scripts/verify_lean.ps1)"
     $StepTimer = [System.Diagnostics.Stopwatch]::StartNew()

@@ -190,7 +190,7 @@ impl DagEngine {
         };
         match self.drive(root) {
             Ok((nf, steps)) => DagResult {
-                status: DagStatus::Normal, root: nf, expr: self.to_expr(nf, context, self.max_work),
+                status: DagStatus::Normal, root: nf, expr: self.to_expr(nf, context, self.max_work.min(8_192)),
                 sym_nat: self.extract_sym_nat(nf), work: self.work, steps,
             },
             Err(status) => DagResult { status, root, expr: None, sym_nat: None, work: self.work, steps: 0 },
