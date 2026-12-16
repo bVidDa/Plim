@@ -10,6 +10,8 @@ use crate::sym_nat::SymNat;
 use limb_codec::{Limits, Rank, ResultRow, Status};
 use limb_eval::grammar::Budget as GrammarBudget;
 use limb_eval::Engine as LimbEngine;
+use limb_prove::demand_pos::prove_normal_demand_nodes;
+use limb_prove::tree::{prove_tree, TreeProof, TreeProveOpts};
 use num_bigint::BigUint;
 use num_traits::ToPrimitive;
 use pimp_codec::{
@@ -34,7 +36,7 @@ impl SessionEvalResult {
 
     #[inline]
     fn cycle(steps: usize) -> Self {
-        Self { status: EvalStatus::StepLimit, is_cycle: true, expr: None, sym_nat: None, steps }
+        Self { status: EvalStatus::Cycle, is_cycle: true, expr: None, sym_nat: None, steps }
     }
 
     #[inline]
@@ -296,6 +298,67 @@ impl EvalSession {
         Ok(self.eval_expr_fast(&expr, context, budget))
     }
 
+    /// Evaluate `expr` at binder depth `context`, escalating closed `Nat`-free open/cycle outcomes
+    /// through `limb_prove::tree::prove_tree` (and demand normalization) to promote formally
+    /// certified divergence to [`EvalStatus::NonTerminating`] (never promoting uncertified
+    /// heuristic cycles) or certified normal forms to [`EvalStatus::NormalForm`].
+    pub fn prove_expr_if_open(
+        &mut self,
+        expr: &Expr,
+        context: u64,
+        budget: EvalBudget,
+    ) -> SessionEvalResult {
+        let res = self.eval_expr_fast(expr, context, budget);
+        if context != 0
+            || has_nat(expr)
+            || !matches!(
+                res.status,
+                EvalStatus::StepLimit | EvalStatus::NodeLimit | EvalStatus::Cycle
+            )
+        {
+            return res;
+        }
+        if !fill_limb_tree(expr, &mut self.tree_buf) {
+            return res;
+        }
+        let opts = TreeProveOpts {
+            max_steps: (budget.max_steps as u64).max(4_096),
+            max_nodes: (budget.max_nodes as u64).max(100_000),
+            grammar_bits: budget.max_pow_bits.max(65_536),
+            deep: false,
+            ..TreeProveOpts::default()
+        };
+        match prove_tree(&self.tree_buf, &opts) {
+            TreeProof::Divergent { .. } => SessionEvalResult {
+                status: EvalStatus::NonTerminating,
+                is_cycle: res.is_cycle,
+                expr: None,
+                sym_nat: None,
+                steps: res.steps,
+            },
+            TreeProof::Normal { steps, nf_tree, .. } => SessionEvalResult::normal(
+                Some(limb_nodes_to_pimp(&nf_tree)),
+                None,
+                usize::try_from(steps).unwrap_or(usize::MAX),
+            ),
+            TreeProof::NormalSymbolic { symbol, work } => {
+                let sn = symbol
+                    .is_church()
+                    .then(|| symbol.count().value(opts.grammar_bits).map(SymNat::from_biguint))
+                    .flatten();
+                SessionEvalResult::normal(None, sn, work)
+            }
+            TreeProof::NormalCompact { work, .. } => SessionEvalResult::normal(None, None, work),
+            TreeProof::Unknown => {
+                if prove_normal_demand_nodes(&self.tree_buf, 64_000) {
+                    SessionEvalResult::normal(None, None, res.steps)
+                } else {
+                    res
+                }
+            }
+        }
+    }
+
     /// Read any [`Expr`] as an exact [`SymNat`] via `O(1)` direct `Nat` or [`DagEngine::eval_id_as_sym_nat`].
     pub fn eval_expr_as_sym_nat(
         &mut self,
@@ -364,7 +427,9 @@ mod tests {
             ],
         };
         let r_om = session.eval_expr_fast(&omega, 0, budget);
-        assert!(r_om.is_cycle);
+        assert_eq!((r_om.status, r_om.is_cycle), (EvalStatus::Cycle, true));
+        let r_om_proved = session.prove_expr_if_open(&omega, 0, budget);
+        assert_eq!((r_om_proved.status, r_om_proved.is_cycle), (EvalStatus::NonTerminating, true));
 
         // Nat-bearing reduction via DagEngine (EID 7 = 0 I -> I, reads as 1).
         let r7 = session.eval_eid_fast(&BigUint::from(7u32), 0, budget).unwrap();

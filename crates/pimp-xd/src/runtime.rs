@@ -299,10 +299,10 @@ impl XdSession {
         Ok(Some((nats, stats)))
     }
 
-    /// Tier 0A: pure `pids.is_empty()` bypass directly through `EvalSession` (`Limb` + `DagEngine`).
+    /// Tier 0A: pure `pids.is_empty()` bypass directly through `EvalSession` (`Limb` + `DagEngine` + `limb-prove`).
     fn eval_pure_expr(&mut self, expr: &Expr, opts: RunOptions) -> EvalOutput {
-        let (stats, res) = (DualEngineStats::default(), self.eval.eval_expr_fast(expr, 0, opts.budget));
-        let status = if res.is_cycle { EvalStatus::NonTerminating } else { res.status };
+        let (stats, res) = (DualEngineStats::default(), self.eval.prove_expr_if_open(expr, 0, opts.budget));
+        let status = res.status;
         let values = if status != EvalStatus::NormalForm {
             single_val(res.expr.as_ref().map_or_else(|| format_expr(expr, 0), |e| format_expr(e, 0)), None, res.steps, status)
         } else if let Some(sn) = res.sym_nat.as_ref() {

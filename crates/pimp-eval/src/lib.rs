@@ -2,15 +2,19 @@
 //!
 //! Zero floating-point arithmetic (`0` floats). `wasm32`-clean.
 
+pub mod affine;
 pub mod blind_bridge;
 pub mod blind_fuse;
 pub mod census;
 pub mod dag;
 pub mod eval;
 pub mod limb_bridge;
+pub mod prove_bridge;
 pub mod session;
 pub mod sym_nat;
 pub mod term;
+
+pub use affine::{resolve_affine_u64, rule_count, AffineOutcome};
 
 pub use blind_bridge::{
     bterm_as_nat, bterm_as_nat_with_pool, bterm_to_expr, default_pool, eval_bridged_expr,
@@ -34,6 +38,11 @@ pub use limb_bridge::{
     eval_lid_symbolic, has_beta_redex, is_curry_y_at, partial_eval_dag_with_engine,
     partial_eval_dag_with_limb, partial_eval_with_engine, partial_eval_with_limb,
     PartialEvalStats, SymbolicTowerResult,
+};
+pub use limb_index::Metric as GolfMetric;
+pub use prove_bridge::{
+    golf_limb_nodes, golf_peid, golf_pid, prove_blind_stop, prove_eid, prove_lid,
+    prove_limb_nodes, GolfReport, ProveBackend, ProveReport, ProveVerdict,
 };
 pub use session::{EvalSession, SessionEvalResult};
 pub use sym_nat::{SymExpr, SymNat, SymOp};

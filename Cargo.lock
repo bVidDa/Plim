@@ -10,7 +10,7 @@ checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 
 [[package]]
 name = "blind-bigint"
-version = "2.8.0"
+version = "2.9.0"
 dependencies = [
  "num-bigint",
  "num-integer",
@@ -19,7 +19,7 @@ dependencies = [
 
 [[package]]
 name = "blind-codec"
-version = "2.8.0"
+version = "2.9.0"
 dependencies = [
  "blind-bigint",
  "smallvec",
@@ -27,7 +27,7 @@ dependencies = [
 
 [[package]]
 name = "blind-cone"
-version = "2.8.0"
+version = "2.9.0"
 dependencies = [
  "num-bigint",
  "num-integer",
@@ -37,7 +37,7 @@ dependencies = [
 
 [[package]]
 name = "blind-core"
-version = "2.8.0"
+version = "2.9.0"
 dependencies = [
  "blind-bigint",
  "blind-codec",
@@ -51,7 +51,7 @@ dependencies = [
 
 [[package]]
 name = "blind-ir"
-version = "2.8.0"
+version = "2.9.0"
 dependencies = [
  "blind-bigint",
  "blind-codec",
@@ -63,7 +63,7 @@ dependencies = [
 
 [[package]]
 name = "blind-its"
-version = "2.8.0"
+version = "2.9.0"
 dependencies = [
  "serde",
 ]
@@ -101,7 +101,7 @@ checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
 name = "limb-arith"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "limb-codec",
  "num-bigint",
@@ -111,7 +111,7 @@ dependencies = [
 
 [[package]]
 name = "limb-codec"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "num-bigint",
  "num-integer",
@@ -121,13 +121,38 @@ dependencies = [
 
 [[package]]
 name = "limb-eval"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "limb-arith",
  "limb-codec",
  "num-bigint",
  "num-integer",
  "num-traits",
+ "rayon",
+ "smallvec",
+]
+
+[[package]]
+name = "limb-index"
+version = "0.8.0"
+dependencies = [
+ "limb-arith",
+ "limb-codec",
+ "limb-eval",
+ "limb-prove",
+ "num-bigint",
+ "num-traits",
+ "rayon",
+]
+
+[[package]]
+name = "limb-prove"
+version = "0.8.0"
+dependencies = [
+ "limb-arith",
+ "limb-codec",
+ "limb-eval",
+ "num-bigint",
  "rayon",
  "smallvec",
 ]
@@ -162,7 +187,7 @@ dependencies = [
 
 [[package]]
 name = "pimp-cli"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "num-bigint",
  "pimp-codec",
@@ -172,7 +197,7 @@ dependencies = [
 
 [[package]]
 name = "pimp-codec"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "blind-bigint",
  "blind-codec",
@@ -184,7 +209,7 @@ dependencies = [
 
 [[package]]
 name = "pimp-eval"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "blind-bigint",
  "blind-codec",
@@ -192,6 +217,8 @@ dependencies = [
  "blind-ir",
  "limb-codec",
  "limb-eval",
+ "limb-index",
+ "limb-prove",
  "num-bigint",
  "num-integer",
  "num-traits",
@@ -201,7 +228,7 @@ dependencies = [
 
 [[package]]
 name = "pimp-xd"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "blind-bigint",
  "blind-codec",

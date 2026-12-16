@@ -8,7 +8,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 publish = false
@@ -23,6 +23,8 @@ pimp-eval = { path = "crates/pimp-eval" }
 pimp-xd = { path = "crates/pimp-xd" }
 limb-codec = { path = "../Limb/crates/limb-codec" }
 limb-eval = { path = "../Limb/crates/limb-eval" }
+limb-prove = { path = "../Limb/crates/limb-prove" }
+limb-index = { path = "../Limb/crates/limb-index" }
 blind-bigint = { path = "../Blind/crates/blind-bigint" }
 blind-codec = { path = "../Blind/crates/blind-codec" }
 blind-ir = { path = "../Blind/crates/blind-ir" }

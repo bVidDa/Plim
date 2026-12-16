@@ -2,6 +2,7 @@
 //!
 //! Zero floating-point arithmetic. Parallelized via Rayon on native targets (`wasm32`-clean).
 
+use crate::affine::{resolve_affine_u64, AffineOutcome};
 use crate::eval::{
     eval_as_nat, expr_within_budget, subst_env, EvalBudget, EvalResult, EvalStatus,
 };
@@ -64,20 +65,21 @@ impl ChunkAcc {
     fn add_class(&mut self, nf_eid: BigUint, count: u64, min_eid: BigUint) {
         self.classes
             .entry(nf_eid)
-            .and_modify(|(c, m)| {
-                *c += count;
-                if min_eid < *m {
-                    *m = min_eid.clone();
-                }
-            })
+            .and_modify(|(c, m)| { *c += count; if min_eid < *m { *m = min_eid.clone(); } })
             .or_insert((count, min_eid));
     }
 
     fn record_fast_nat(&mut self, id: BigUint) {
-        self.normal_forms += 1;
-        self.direct_nat_nf += 1;
-        self.church_nat_readable += 1;
+        self.normal_forms += 1; self.direct_nat_nf += 1; self.church_nat_readable += 1;
         self.add_class(id.clone(), 1, id);
+    }
+
+    fn record_affine_normal(&mut self, nf_eid: u64, src_eid: u64, steps: usize, church: bool) {
+        self.normal_forms += 1;
+        self.max_steps_seen = self.max_steps_seen.max(steps);
+        if nf_eid % 3 == 2 { self.direct_nat_nf += 1; self.church_nat_readable += 1; }
+        else if church { self.church_nat_readable += 1; }
+        self.add_class(BigUint::from(nf_eid), 1, BigUint::from(src_eid));
     }
 
     fn record_limit(&mut self, status: EvalStatus) {
@@ -85,27 +87,20 @@ impl ChunkAcc {
             EvalStatus::StepLimit => self.step_limits += 1,
             EvalStatus::NodeLimit => self.node_limits += 1,
             EvalStatus::ExpandLimit => self.expand_limits += 1,
-            EvalStatus::NonTerminating => self.cycles += 1,
+            EvalStatus::Cycle | EvalStatus::NonTerminating => self.cycles += 1,
             EvalStatus::NormalForm => {}
         }
     }
 
     #[cfg(not(target_arch = "wasm32"))]
     fn merge(mut self, other: Self) -> Self {
-        if other.classes.len() > self.classes.len() {
-            return other.merge(self);
-        }
-        self.normal_forms += other.normal_forms;
-        self.cycles += other.cycles;
-        self.step_limits += other.step_limits;
-        self.node_limits += other.node_limits;
-        self.expand_limits += other.expand_limits;
-        self.direct_nat_nf += other.direct_nat_nf;
+        if other.classes.len() > self.classes.len() { return other.merge(self); }
+        self.normal_forms += other.normal_forms; self.cycles += other.cycles;
+        self.step_limits += other.step_limits; self.node_limits += other.node_limits;
+        self.expand_limits += other.expand_limits; self.direct_nat_nf += other.direct_nat_nf;
         self.church_nat_readable += other.church_nat_readable;
         self.max_steps_seen = self.max_steps_seen.max(other.max_steps_seen);
-        for (nf_eid, (cnt, min_eid)) in other.classes {
-            self.add_class(nf_eid, cnt, min_eid);
-        }
+        for (nf_eid, (cnt, min_eid)) in other.classes { self.add_class(nf_eid, cnt, min_eid); }
         self
     }
 
@@ -158,6 +153,7 @@ fn run_chunks<F: Fn(u64, u64) -> ChunkAcc>(count: u64, eval_chunk: F) -> ChunkAc
 #[inline] fn decode_eid_auto(eid: &BigUint, ctx: u64) -> Result<Expr, CodecError> { eid.to_u64().map_or_else(|| decode_eid(eid, ctx), |n| decode_eid_u64_fast(n, ctx)) }
 #[inline] fn encode_nf_eid(term: &Term, ctx: u64) -> Option<BigUint> { term.to_expr(ctx).and_then(|e| encode_eid(&e, ctx).ok()) }
 #[inline] fn fast_nat_budget_ok(b: EvalBudget) -> bool { b.max_nodes >= 1 && b.max_depth >= 1 && b.max_steps >= 1 }
+#[inline] fn affine_budget_ok(b: EvalBudget) -> bool { b.max_nodes >= 64 && b.max_depth >= 64 && b.max_steps >= 64 }
 fn format_nf_eid(nf_eid: &BigUint, ctx: u64) -> String { decode_eid_auto(nf_eid, ctx).map_or_else(|_| nf_eid.to_string(), |e| format_expr(&e, ctx)) }
 
 fn record_eval<F: FnOnce(&Term) -> Option<BigUint>>(
@@ -217,40 +213,57 @@ where
     acc.finalize(start.clone(), count, |nf| format_nf_eid(nf, context))
 }
 
-fn record_session_eval<F: FnOnce(&Expr) -> Option<BigUint>>(
+#[allow(clippy::too_many_arguments)]
+fn record_session_eval_steps<F: FnOnce(&Expr) -> Option<BigUint>>(
     acc: &mut ChunkAcc, session: &mut EvalSession, expr: &Expr, ctx: u64, budget: EvalBudget,
-    src_id: BigUint, encode_nf: F,
+    extra_steps: usize, src_id: BigUint, encode_nf: F,
 ) {
     let (res, dag_root) = session.eval_expr_with_root(expr, ctx, budget);
-    if res.is_cycle { acc.cycles += 1; return; }
+    if res.is_cycle || res.status == EvalStatus::Cycle { acc.cycles += 1; return; }
     if res.status != EvalStatus::NormalForm { acc.record_limit(res.status); return; }
     acc.normal_forms += 1;
-    acc.max_steps_seen = acc.max_steps_seen.max(res.steps);
-    if res.sym_nat.is_some() {
-        acc.direct_nat_nf += 1;
-        acc.church_nat_readable += 1;
-    } else if let Some(root) = dag_root {
+    acc.max_steps_seen = acc.max_steps_seen.max(res.steps.saturating_add(extra_steps));
+    if res.sym_nat.is_some() { acc.direct_nat_nf += 1; acc.church_nat_readable += 1; }
+    else if let Some(root) = dag_root {
         let maybe_lam = res.expr.as_ref().is_none_or(|nf| nf.nodes.first().is_some_and(|n| n.k > 0));
-        if maybe_lam && session.dag_mut().eval_id_as_sym_nat(root).is_some() {
-            acc.church_nat_readable += 1;
-        }
+        if maybe_lam && session.dag_mut().eval_id_as_sym_nat(root).is_some() { acc.church_nat_readable += 1; }
     } else if res.expr.as_ref().is_some_and(|nf| is_pure_church_readable(nf, ctx)) {
         acc.church_nat_readable += 1;
     }
     if let Some(nf_id) = res.expr.as_ref().and_then(encode_nf) { acc.add_class(nf_id, 1, src_id); }
 }
 
+#[inline]
+fn record_session_eval<F: FnOnce(&Expr) -> Option<BigUint>>(
+    acc: &mut ChunkAcc, session: &mut EvalSession, expr: &Expr, ctx: u64, budget: EvalBudget,
+    src_id: BigUint, encode_nf: F,
+) { record_session_eval_steps(acc, session, expr, ctx, budget, 0, src_id, encode_nf); }
+
 /// Run an exact census over `EID`s `[start, start + count)`.
 #[must_use]
 pub fn census_eids(start: &BigUint, count: u64, context: u64, budget: EvalBudget) -> CensusReport {
-    let fast_nat_ok = context == 0 && fast_nat_budget_ok(budget);
+    let (fast_nat_ok, affine_ok) = (context == 0 && fast_nat_budget_ok(budget), context == 0 && affine_budget_ok(budget));
     let base_u64 = start.to_u64().filter(|&s| s.checked_add(count.saturating_sub(1)).is_some());
     let acc = run_chunks(count, |lo, hi| {
-        let mut acc = ChunkAcc::default();
-        let mut session = EvalSession::new(budget);
-        for offset in lo..hi {
-            let Some((expr, eid_big)) = next_eid_expr(start, base_u64, offset, context, fast_nat_ok, &mut acc) else { continue };
-            record_session_eval(&mut acc, &mut session, &expr, context, budget, eid_big, |e| encode_eid(e, context).ok());
+        let (mut acc, mut session) = (ChunkAcc::default(), EvalSession::new(budget));
+        if let (true, Some(base)) = (affine_ok, base_u64) {
+            for offset in lo..hi {
+                let eid_u64 = base + offset;
+                let (eval_eid, extra) = match resolve_affine_u64(eid_u64) {
+                    Some(AffineOutcome::DirectNat { nf_eid }) => { acc.record_fast_nat(BigUint::from(nf_eid)); continue; }
+                    Some(AffineOutcome::Normal { nf_eid, steps, church_readable }) => { acc.record_affine_normal(nf_eid, eid_u64, steps, church_readable); continue; }
+                    Some(AffineOutcome::Redirect { target_eid, steps }) => (target_eid, steps),
+                    None => (eid_u64, 0),
+                };
+                let Ok(expr) = decode_eid_u64_fast(eval_eid, 0) else { continue };
+                let rem = EvalBudget { max_steps: budget.max_steps.saturating_sub(extra), ..budget };
+                record_session_eval_steps(&mut acc, &mut session, &expr, 0, rem, extra, BigUint::from(eid_u64), |e| encode_eid(e, 0).ok());
+            }
+        } else {
+            for offset in lo..hi {
+                let Some((expr, eid_big)) = next_eid_expr(start, base_u64, offset, context, fast_nat_ok, &mut acc) else { continue };
+                record_session_eval(&mut acc, &mut session, &expr, context, budget, eid_big, |e| encode_eid(e, context).ok());
+            }
         }
         acc
     });

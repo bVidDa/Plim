@@ -32,9 +32,10 @@ pub struct PartialEvalStats {
 pub struct SymbolicTowerResult {
     pub is_church: bool,
     pub label: String,
+    pub size_rank: String,
     pub value_exact: Option<BigUint>,
-    pub mod_7: u64,
-    pub mod_1000: u64,
+    pub mod_7: Option<u64>,
+    pub mod_1000: Option<u64>,
     pub work: usize,
 }
 
@@ -335,9 +336,10 @@ pub fn eval_closed_symbolic_with_engine(
     Ok(Some(SymbolicTowerResult {
         is_church: sym.is_church(),
         label: sym.label(),
+        size_rank: sym.size_rank().format_short(),
         value_exact: count.value(max_bits),
-        mod_7: count.modulo(7).map_or(0, u64::from),
-        mod_1000: count.modulo(1000).map_or(0, u64::from),
+        mod_7: count.modulo(7).map(u64::from),
+        mod_1000: count.modulo(1000).map(u64::from),
         work,
     }))
 }
@@ -443,8 +445,11 @@ mod tests {
     #[test]
     fn eval_lid_symbolic_49893849_golden_tower() {
         let res = eval_lid_symbolic(&BigUint::from(49_893_849u64), 8192, 65_536).unwrap();
-        assert!(res.is_church && res.work > 0);
-        assert_eq!((res.label.as_str(), res.value_exact, res.mod_7), ("N(2^(2^50331648))", None, 2));
+        assert!(res.is_church && res.work > 0 && !res.size_rank.is_empty());
+        assert_eq!(
+            (res.label.as_str(), res.value_exact, res.mod_7, res.mod_1000),
+            ("N(2^(2^50331648))", None, Some(2), Some(936))
+        );
     }
 
     #[test]
@@ -457,8 +462,8 @@ mod tests {
         let expr = app(app(add, Term::Nat(big.clone())), Term::Nat(n42.clone())).to_expr(0).unwrap();
         let expected = &big + &n42;
         let res = eval_closed_symbolic_with_limb(&expr, 8192, 65_536).unwrap().unwrap();
-        assert!(res.is_church && res.value_exact.as_ref() == Some(&expected));
-        assert_eq!((res.mod_7, res.mod_1000), ((&expected % 7u32).try_into().unwrap(), 42));
+        assert!(res.is_church && !res.size_rank.is_empty() && res.value_exact.as_ref() == Some(&expected));
+        assert_eq!((res.mod_7, res.mod_1000), (Some((&expected % 7u32).try_into().unwrap()), Some(42)));
     }
 
     #[test]

@@ -3,7 +3,7 @@
   Verifies all Pimp Lean 4 proof modules using the pinned local Lean 4.36.0 toolchain.
 .DESCRIPTION
   Compiles Pimp.Gamma, Pimp.Eid, Pimp.Fid, Pimp.Peid, Pimp.Format, Pimp.Semantics, Pimp.PidCompile,
-  and Pimp.Audit in dependency order, checks exit codes, verifies zero `sorryAx` and zero
+  Pimp.Affine, and Pimp.Audit in dependency order, checks exit codes, verifies zero `sorryAx` and zero
   custom/compiler axioms in `#print axioms` output, and reports total compile time.
 #>
 
@@ -37,6 +37,7 @@ $Modules = @(
     "Format",
     "Semantics",
     "PidCompile",
+    "Affine",
     "Audit"
 )
 

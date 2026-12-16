@@ -48,6 +48,7 @@ fn j_obj(pairs: Vec<(&str, JsonValue)>) -> JsonValue { JsonValue::Object(pairs.i
 fn j_str(s: impl Into<String>) -> JsonValue { JsonValue::Str(s.into()) }
 fn j_u64(n: u64) -> JsonValue { JsonValue::Num(n.to_string()) }
 fn j_usize(n: usize) -> JsonValue { JsonValue::Num(n.to_string()) }
+fn j_opt_u64(v: Option<u64>) -> JsonValue { v.map_or(JsonValue::Null, j_u64) }
 fn j_opt_big(v: Option<&BigUint>) -> JsonValue { v.map_or(JsonValue::Null, JsonValue::biguint_str) }
 fn j_opt_str(v: Option<String>) -> JsonValue { v.map_or(JsonValue::Null, JsonValue::Str) }
 fn j_bigs(vs: &[BigUint]) -> JsonValue { JsonValue::Array(vs.iter().map(JsonValue::biguint_str).collect()) }
@@ -114,10 +115,15 @@ pub fn fid_to_lid_big(fid: &BigUint, max_nat: u64) -> Result<BigUint, String> {
 /// Canonical string name for an evaluation status.
 #[must_use]
 pub fn status_name(status: EvalStatus, is_cycle: bool) -> &'static str {
-    if is_cycle { return "NonTerminating"; }
     match status {
-        EvalStatus::NormalForm => "NormalForm", EvalStatus::NonTerminating => "NonTerminating",
-        EvalStatus::StepLimit => "StepLimit", EvalStatus::NodeLimit => "NodeLimit", EvalStatus::ExpandLimit => "ExpandLimit",
+        EvalStatus::NormalForm if !is_cycle => "NormalForm",
+        EvalStatus::NonTerminating => "NonTerminating",
+        EvalStatus::Cycle => "Cycle",
+        _ if is_cycle => "Cycle",
+        EvalStatus::StepLimit => "StepLimit",
+        EvalStatus::NodeLimit => "NodeLimit",
+        EvalStatus::ExpandLimit => "ExpandLimit",
+        EvalStatus::NormalForm => "Cycle",
     }
 }
 
@@ -276,8 +282,9 @@ fn rpc_eval(session: &mut RpcSession, p: &JsonValue) -> Result<JsonValue, RpcErr
             return Ok(j_obj(vec![
                 ("kind", j_str("lid")), ("mode", j_str("symbolic")), ("lid", JsonValue::biguint_str(&lid)),
                 ("is_church", JsonValue::Bool(sym.is_church)), ("label", j_str(sym.label)),
-                ("exact", j_opt_big(sym.value_exact.as_ref())), ("mod_7", j_u64(sym.mod_7)),
-                ("mod_1000", j_u64(sym.mod_1000)), ("work", j_usize(sym.work)),
+                ("size_rank", j_str(sym.size_rank)),
+                ("exact", j_opt_big(sym.value_exact.as_ref())), ("mod_7", j_opt_u64(sym.mod_7)),
+                ("mod_1000", j_opt_u64(sym.mod_1000)), ("work", j_usize(sym.work)),
             ]));
         }
         let eid = lid_to_eid(&lid.clone().into(), ctx).map_err(|e| RpcErr::exec(e.to_string()))?;

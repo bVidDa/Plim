@@ -332,9 +332,10 @@ fn main() {
             println!("LID({n}):");
             println!("  is_church = {}", res.is_church);
             println!("  label     = {}", res.label);
+            println!("  size_rank = {}", res.size_rank);
             println!("  exact     = {}", opt_id(&res.value_exact));
-            println!("  mod_7     = {}", res.mod_7);
-            println!("  mod_1000  = {}", res.mod_1000);
+            println!("  mod_7     = {}", res.mod_7.map_or_else(|| "-".to_string(), |v| v.to_string()));
+            println!("  mod_1000  = {}", res.mod_1000.map_or_else(|| "-".to_string(), |v| v.to_string()));
             println!("  work      = {}", res.work);
         }
         "eval-eid" => cmd_eval_eid(&args),

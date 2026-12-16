@@ -217,8 +217,9 @@ fn demo_4_eid_lid_interop_and_hyper_tower() {
     assert!(res.is_church);
     assert_eq!(res.label, "N(2^(2^50331648))");
     assert_eq!(res.value_exact, None);
-    assert_eq!(res.mod_7, 2);
-    assert_eq!(res.mod_1000, 936);
+    assert_eq!(res.mod_7, Some(2));
+    assert_eq!(res.mod_1000, Some(936));
+    assert!(!res.size_rank.is_empty());
     assert!(res.work > 0);
 
     // Exact lossless EID <-> LID roundtrip on pure Nat-free combinator EIDs.

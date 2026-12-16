@@ -4,12 +4,13 @@ import Pimp.Fid
 import Pimp.Peid
 import Pimp.Semantics
 import Pimp.PidCompile
+import Pimp.Affine
 
 /-!
 # Pimp Full Formal Verification Axiom Audit (`Pimp.Audit`)
 
-Aggregates all six Pimp formal proof modules (`Gamma`, `Eid`, `Fid`, `Peid`, `Semantics`,
-`PidCompile`) and runs `#print axioms` on every flagship theorem so `scripts/verify_lean.ps1`
+Aggregates all seven Pimp formal proof modules (`Gamma`, `Eid`, `Fid`, `Peid`, `Semantics`,
+`PidCompile`, `Affine`) and runs `#print axioms` on every flagship theorem so `scripts/verify_lean.ps1`
 enforces zero `sorryAx` and zero custom/non-core axioms across the entire proof suite.
 -/
 
@@ -78,3 +79,22 @@ enforces zero `sorryAx` and zero custom/non-core axioms across the entire proof 
 #print axioms Pimp.PidCompile.church_tuple3_select
 #print axioms Pimp.PidCompile.blind_add_pid_sound
 #print axioms Pimp.PidCompile.blind_call_unguarded_sound
+
+-- Pimp.Affine: pure-beta affine census soundness & eid-v1 affine progressions/inverses
+#print axioms Pimp.Affine.beta_id_apply
+#print axioms Pimp.Affine.beta_ii_apply
+#print axioms Pimp.Affine.beta_zero_apply_any
+#print axioms Pimp.Affine.beta_k_apply
+#print axioms Pimp.Affine.beta_lam_zero_apply
+#print axioms Pimp.Affine.eid_app_left_I_affine
+#print axioms Pimp.Affine.decodeHead_app_left_I_root
+#print axioms Pimp.Affine.decodeHead_app_left_I_child
+#print axioms Pimp.Affine.decode_app_left_I_affine
+#print axioms Pimp.Affine.eid_app_left_zero_affine
+#print axioms Pimp.Affine.decodeHead_app_left_zero_root
+#print axioms Pimp.Affine.decodeHead_app_left_zero_child
+#print axioms Pimp.Affine.decode_app_left_zero_affine
+#print axioms Pimp.Affine.eid_lam_app_left_zero_affine
+#print axioms Pimp.Affine.decodeHead_lam_app_left_zero_root
+#print axioms Pimp.Affine.decodeHead_lam_app_left_zero_child
+#print axioms Pimp.Affine.decode_lam_app_left_zero_affine

@@ -33,6 +33,7 @@ impl Default for EvalBudget {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EvalStatus {
     NormalForm,
+    Cycle,
     NonTerminating,
     StepLimit,
     NodeLimit,

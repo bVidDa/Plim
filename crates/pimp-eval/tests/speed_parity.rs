@@ -169,13 +169,14 @@ fn suite_a_lid_and_nat_free_parity() {
     // 3. Symbolic tower parity on LID(49893849) (mod_7 == 2, mod_1000 == 936).
     let tower_id = 49_893_849u64;
     let pimp_sym = eval_lid_symbolic(&big(tower_id), 8_192, 65_536).expect("LID 49893849");
-    assert!(pimp_sym.is_church && (pimp_sym.mod_7, pimp_sym.mod_1000) == (2, 936));
+    assert!(pimp_sym.is_church && (pimp_sym.mod_7, pimp_sym.mod_1000) == (Some(2), Some(936)));
+    assert!(!pimp_sym.size_rank.is_empty());
     let mut tower_nodes = Vec::new();
     Rank::from(tower_id).decode(0, &mut tower_nodes).expect("decode tower LID");
     let (raw_sym, _) = raw_limb.symbolic_tree(&tower_nodes, GrammarBudget { work: 8_192, bits: 65_536 }).expect("raw sym");
     assert!(raw_sym.is_church());
-    assert_eq!(raw_sym.count().modulo(7).map_or(0, u64::from), pimp_sym.mod_7);
-    assert_eq!(raw_sym.count().modulo(1000).map_or(0, u64::from), pimp_sym.mod_1000);
+    assert_eq!(raw_sym.count().modulo(7).map(u64::from), pimp_sym.mod_7);
+    assert_eq!(raw_sym.count().modulo(1000).map(u64::from), pimp_sym.mod_1000);
     let tower_res = session.eval_expr_fast(
         &limb_nodes_to_pimp(&tower_nodes), 0, EvalBudget { max_steps: 256, max_nodes: 256, ..budget },
     );
