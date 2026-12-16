@@ -1,6 +1,6 @@
-# Architecture Reference (`Pimp-PLIM v0.5.0`)
+# Architecture Reference (`Pimp-PLIM v0.5.1`)
 
-**Pimp-PLIM** (`pimp-plim`, repository [`Plim`](https://github.com/bVidDa/Plim)) is organized as a strict 4-crate Rust workspace (`39` `.rs` files, all `< 500` LOC, max `489` LOC, `0` floats across `41` Rust/Python files) paired with an independent Python oracle (`python/pimp/oracle.py`) and a `9`-module Lean `4.37.0` proof suite (`lean/Pimp/`).
+**Pimp-PLIM** (repository [`Plim`](https://github.com/bVidDa/Plim)) is organized as a strict 4-crate Rust workspace (`39` `.rs` files, all `< 500` LOC, max `489` LOC, `0` floats across `41` Rust/Python files) paired with an independent Python oracle (`python/pimp/oracle.py`) and a `9`-module Lean `4.37.0` proof suite (`lean/Pimp/`).
 
 ---
 
@@ -102,7 +102,7 @@
 
 ## 4. Ecosystem Responsibility Boundaries
 
-| Concern | `Blind-TIPL` (`v3.0.0`) | `Limb-TILC` (`v1.0.0`) | `Pimp-PLIM` (`v0.5.0`) |
+| Concern | `Blind-TIPL` (`v3.0.1`) | `Limb-TILC` (`v1.0.1`) | `Pimp-PLIM` (`v0.5.1`) |
 |---|---|---|---|
 | **Repository** | `github.com/bVidDa/Blind` | `github.com/bVidDa/Limb` | `github.com/bVidDa/Plim` |
 | **Canonical IDs** | `PID` (TIPL counter machines) | `LID` (pure-$\beta$ BLC $\lambda$-terms) | `EID`, `FID`, `PEID`, `PFID` (frozen `v0.1.0`) |

@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Runs the complete Pimp-PLIM v0.5.0 verification gate (7 stages).
+  Runs the complete Pimp-PLIM v0.5.1 verification gate (7 stages).
 .DESCRIPTION
   Windows PowerShell 5.1 compatible end-to-end verification script:
     1. Zero-float audit (`f32`/`f64` count == 0 across `crates/` and `python/`)
@@ -50,7 +50,7 @@ try {
     $env:RUSTC_WRAPPER = ""
 
     Write-Host "======================================================================"
-    Write-Host " Pimp-PLIM v0.5.0 Full Verification Gate"
+    Write-Host " Pimp-PLIM v0.5.1 Full Verification Gate"
     Write-Host " Repo: $RepoRoot"
     Write-Host "======================================================================"
     Write-Host ""
@@ -117,7 +117,7 @@ try {
     $StepName = "python python/pimp/oracle.py"
     $StepTimer = [System.Diagnostics.Stopwatch]::StartNew()
     Write-Banner "RUN " "Step 5/$StepCount`: $StepName"
-    & python (Join-Path $RepoRoot "python\pimp\oracle.py")
+    & python (Join-Path (Join-Path (Join-Path $RepoRoot "python") "pimp") "oracle.py")
     if ($LASTEXITCODE -ne 0) {
         Fail-Step 5 $StepName $StepTimer "oracle.py exited with code $LASTEXITCODE"
     }
@@ -134,7 +134,9 @@ try {
     if ($LASTEXITCODE -ne 0) {
         Fail-Step 6 $StepName $StepTimer "cargo build -p pimp-cli exited with code $LASTEXITCODE"
     }
-    $PimpExe = Join-Path $RepoRoot "target\debug\pimp.exe"
+    $IsWin = ($env:OS -eq "Windows_NT") -or ($PSVersionTable.Platform -eq "Win32NT")
+    $PimpExeName = if ($IsWin) { "pimp.exe" } else { "pimp" }
+    $PimpExe = Join-Path (Join-Path (Join-Path $RepoRoot "target") "debug") $PimpExeName
     if (-not (Test-Path -LiteralPath $PimpExe)) {
         Fail-Step 6 $StepName $StepTimer "Compiled CLI binary not found at $PimpExe"
     }

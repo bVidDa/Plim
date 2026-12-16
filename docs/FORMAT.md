@@ -1,6 +1,6 @@
-# Format Specification (`Pimp-PLIM v0.5.0` — `eid-v1`, `fid-v1`, `peid-v1`, `pfid-v1`)
+# Format Specification (`Pimp-PLIM v0.5.1` — `eid-v1`, `fid-v1`, `peid-v1`, `pfid-v1`)
 
-- **Release Version:** `Pimp-PLIM v0.5.0` (GitHub / local repository: [`Plim`](https://github.com/bVidDa/Plim), PyPI / `pip`: **`Pimp-PLIM`**; codec bijections `eid-v1`, `fid-v1`, `peid-v1`, `pfid-v1` remain frozen at `v0.1.0` with zero breaking changes)
+- **Release Version:** `Pimp-PLIM v0.5.1` (GitHub / local repository: [`Plim`](https://github.com/bVidDa/Plim); codec bijections `eid-v1`, `fid-v1`, `peid-v1`, `pfid-v1` remain frozen at `v0.1.0` with zero breaking changes)
 - **Expression Format Identifier:** `"eid-v1"`
 - **Function Format Identifier:** `"fid-v1"`
 - **Bridged Expression Format Identifier:** `"peid-v1"`

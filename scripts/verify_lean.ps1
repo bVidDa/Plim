@@ -13,9 +13,21 @@ param()
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
-$LeanExe = "C:\Users\bvidd\.elan\toolchains\leanprover--lean4---v4.37.0\bin\lean.exe"
-if (-not (Test-Path -LiteralPath $LeanExe)) {
-    Write-Error "Pinned Lean 4.37.0 binary not found at: $LeanExe"
+$IsWin = ($env:OS -eq "Windows_NT") -or ($PSVersionTable.Platform -eq "Win32NT")
+$LeanExeName = if ($IsWin) { "lean.exe" } else { "lean" }
+$HomeDir = if ($env:USERPROFILE) { $env:USERPROFILE } elseif ($env:HOME) { $env:HOME } else { [Environment]::GetFolderPath("UserProfile") }
+$PinnedCandidate = Join-Path (Join-Path (Join-Path (Join-Path (Join-Path $HomeDir ".elan") "toolchains") "leanprover--lean4---v4.37.0") "bin") $LeanExeName
+$LeanExe = $null
+if (Test-Path -LiteralPath $PinnedCandidate) {
+    $LeanExe = $PinnedCandidate
+} else {
+    $LeanCmd = Get-Command lean -ErrorAction SilentlyContinue
+    if ($LeanCmd) {
+        $LeanExe = $LeanCmd.Source
+    }
+}
+if (-not $LeanExe) {
+    Write-Error "Lean 4.37.0 binary not found (checked $PinnedCandidate and PATH)."
     exit 1
 }
 
@@ -53,7 +65,7 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 foreach ($Mod in $Modules) {
-    $SrcFile = Join-Path $LeanRoot "Pimp\$Mod.lean"
+    $SrcFile = Join-Path (Join-Path $LeanRoot "Pimp") "$Mod.lean"
     $OutFile = Join-Path $PimpBuildDir "$Mod.olean"
     $ModTimer = [System.Diagnostics.Stopwatch]::StartNew()
 

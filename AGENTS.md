@@ -1,6 +1,6 @@
 # Operational Guide for AI Agents (`Pimp-PLIM` / `Plim`)
 
-This file defines the mandatory invariants, repository boundaries, dependency workflow, and verification gates for agents working in **`Plim`** (`https://github.com/bVidDa/Plim`, PyPI `pimp-plim`, release `v0.5.0`).
+This file defines the mandatory invariants, repository boundaries, dependency workflow, and verification gates for agents working in **`Plim`** (`https://github.com/bVidDa/Plim`, release `v0.5.1`).
 
 ---
 
@@ -24,7 +24,7 @@ Do **not** modify sibling repositories during `Plim` tasks. Route changes to the
 
 | Repository | Package / Version | Owns | Never Do From `Plim` |
 |---|---|---|---|
-| [`Plim`](https://github.com/bVidDa/Plim) | **`Pimp-PLIM`** (`v0.5.0`) | `eid-v1`/`fid-v1`/`peid-v1`/`pfid-v1` codecs, `.xd` parser & `loop` compiler, `XdSession`, `FastBlindPlan` / `loop_fuse`, `PID/PEID/FID/PFID -> LID` compiler, `pimp-cli` / `pimp-rpc-1`, `python/pimp/oracle.py`, `lean/Pimp/` | Do not duplicate Blind TIPL solvers or Limb BLC reducers inside `Plim` |
+| [`Plim`](https://github.com/bVidDa/Plim) | **`Pimp-PLIM`** (`v0.5.1`) | `eid-v1`/`fid-v1`/`peid-v1`/`pfid-v1` codecs, `.xd` parser & `loop` compiler, `XdSession`, `FastBlindPlan` / `loop_fuse`, `PID/PEID/FID/PFID -> LID` compiler, `pimp-cli` / `pimp-rpc-1`, `python/pimp/oracle.py`, `lean/Pimp/` | Do not duplicate Blind TIPL solvers or Limb BLC reducers inside `Plim` |
 | [`Blind`](https://github.com/bVidDa/Blind) | **`Blind-TIPL`** (`v3.0.0`) | Bijective counter machines (`PID`), `RegionIr`, `PhaseAtlas`, `Pool::evaluate`, `first_zero_until`, `prove_never_region_certificate`, Lean 4 region exporter | Never edit `../Blind` files |
 | [`Limb`](https://github.com/bVidDa/Limb) | **`Limb-TILC`** (`v1.0.0`) | Bijective pure-$\beta$ $\lambda$-calculus (`LID`), `limb-codec`, `limb-eval`, `limb-arith`, `limb-prove` (`TreeProver`, `BlcVerify.lean`, `golf_tree`, `Links.lean`), `limb-rpc-1` | Never edit `../Limb` files |
 

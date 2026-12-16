@@ -1,7 +1,16 @@
 # Changelog
 
-All notable changes to **Pimp-PLIM** (`pimp-plim`, repository [`Plim`](https://github.com/bVidDa/Plim)) are documented in this file.
+All notable changes to **Pimp-PLIM** (repository [`Plim`](https://github.com/bVidDa/Plim)) are documented in this file.
 The four canonical bijections (`eid-v1`, `fid-v1`, `peid-v1`, `pfid-v1`) have remained wire-frozen since `v0.1.0`.
+
+---
+
+## [0.5.1] - 2026-12-16
+
+### Fixed
+- Made `scripts/verify_lean.ps1` and `scripts/verify_all.ps1` portable across Windows and Linux, removing the hardcoded developer `.elan` path in favor of `$HOME/.elan/toolchains/leanprover--lean4---v4.37.0/bin/lean[.exe]` with `PATH` fallback.
+- Removed nonexistent PyPI package references (`pimp-plim`) from `README.md`, `AGENTS.md`, `CHANGELOG.md`, and docs (`Plim` is distributed as a Rust workspace + standalone `python/pimp/oracle.py`).
+- Refreshed `Cargo.lock` against **`Blind-TIPL v3.0.1`** and **`Limb-TILC v1.0.1`**.
 
 ---
 

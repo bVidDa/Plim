@@ -1,6 +1,6 @@
-# Operational Semantics & Unified `.xd` Surface Language (`Pimp-PLIM v0.5.0`)
+# Operational Semantics & Unified `.xd` Surface Language (`Pimp-PLIM v0.5.1`)
 
-- **Release Version:** `Pimp-PLIM v0.5.0` (GitHub / local repository: [`Plim`](https://github.com/bVidDa/Plim), PyPI / `pip`: **`Pimp-PLIM`**; core `eid-v1` / `fid-v1` / `peid-v1` / `pfid-v1` codecs remain frozen at `v0.1.0` with zero breaking changes)
+- **Release Version:** `Pimp-PLIM v0.5.1` (GitHub / local repository: [`Plim`](https://github.com/bVidDa/Plim); core `eid-v1` / `fid-v1` / `peid-v1` / `pfid-v1` codecs remain frozen at `v0.1.0` with zero breaking changes)
 - **Dual Execution & Proof Engines:** **Limb-TILC** ([`Limb`](https://github.com/bVidDa/Limb), `v1.0.0` — pure-$\beta$ partial evaluator + `dag_to_nodes`, `Y`-safe optimizer, `limb-arith` affine shortcuts, symbolic tower analyzer, `golf_tree` + `GolfResult::link_steps()` + `Links.lean`, and warm `limb_prove::tree::TreeProver` + `BlcVerify.lean`) + **Blind-TIPL** ([`Blind`](https://github.com/bVidDa/Blind), `v3.0.0` — persistent `Pool`, `RegionIr` fusion, multi-call `loop` body fusion, `first_zero_until`, `prove_never_region_certificate` / Lean 4 theorem export & counter-machine accelerator)
 - **Formal Verification Toolchain:** Lean `4.37.0` (`leanprover/lean4:v4.37.0`, unified with `Blind-TIPL` and `Limb-TILC`; `9/9` modules / `71` audited theorems in `3.75 s`, `0` warnings, `0` `sorryAx`, `0` custom axioms)
 

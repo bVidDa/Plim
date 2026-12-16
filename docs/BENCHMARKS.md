@@ -1,4 +1,4 @@
-# End-to-End Benchmarks & Reproducible Demonstrations (`Pimp-PLIM v0.5.0`)
+# End-to-End Benchmarks & Reproducible Demonstrations (`Pimp-PLIM v0.5.1`)
 
 All demonstrations run with **zero floating-point arithmetic (`0` floats)**, **zero built-in arithmetic operators**, and exact arbitrary-precision `BigUint` / `SymNat` evaluation across the **`XdSession` 3-tier fast dispatch** (`EvalSession` + **Limb-TILC v1.0.0** `Y`-safe partial evaluation / `dag_to_nodes` / `limb-arith` / warm `TreeProver` / `golf_tree` + persistent **Blind-TIPL v3.0.0** `Pool`, `FastBlindPlan` `RegionIr` fusion & multi-call `loop` body fusion).
 
@@ -18,7 +18,7 @@ cargo build --release -p pimp-cli
 
 ---
 
-## Summary Table (`Pimp-PLIM v0.5.0`)
+## Summary Table (`Pimp-PLIM v0.5.1`)
 
 | Demonstration | Command | Key Workload | Key Measured Result | Wall Time |
 |---|---|---|---|---:|
