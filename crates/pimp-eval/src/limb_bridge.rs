@@ -6,7 +6,7 @@
 //! without unrolling `Y` or unfolding any literal. Zero floats (`0` floats). `wasm32`-clean.
 
 use limb_codec::{dag_to_nodes, Limits, Rank, Status};
-use limb_eval::grammar::Budget;
+use limb_eval::grammar::{Budget, Symbol};
 use limb_eval::Engine;
 use num_bigint::BigUint;
 use pimp_codec::{
@@ -288,13 +288,21 @@ pub fn partial_eval_dag_with_limb(
     partial_eval_dag_with_engine(&mut Engine::default(), expr, context, max_work)
 }
 
+/// Evaluate a closed Pimp `expr` (`context = 0`) into a raw `Limb` [`Symbol`] using a reusable
+/// [`Engine`]'s symbolic tower analyzer (`symbolic_tree`) via `NatToLimb::BalancedBinary`.
+pub fn eval_closed_symbol_with_engine(
+    engine: &mut Engine, expr: &Expr, max_work: usize, max_bits: u64,
+) -> Result<Option<(Symbol, usize)>, InteropError> {
+    let limb_nodes = pimp_to_limb_nodes(expr, 0, &mut NatToLimb::BalancedBinary)?;
+    Ok(engine.symbolic_tree(&limb_nodes, Budget { work: max_work, bits: max_bits }))
+}
+
 /// Evaluate a closed Pimp `expr` (`context = 0`) using a reusable `Limb` [`Engine`]'s
 /// symbolic tower analyzer (`symbolic_tree`) via `NatToLimb::BalancedBinary`.
 pub fn eval_closed_symbolic_with_engine(
     engine: &mut Engine, expr: &Expr, max_work: usize, max_bits: u64,
 ) -> Result<Option<SymbolicTowerResult>, InteropError> {
-    let limb_nodes = pimp_to_limb_nodes(expr, 0, &mut NatToLimb::BalancedBinary)?;
-    let Some((sym, work)) = engine.symbolic_tree(&limb_nodes, Budget { work: max_work, bits: max_bits }) else {
+    let Some((sym, work)) = eval_closed_symbol_with_engine(engine, expr, max_work, max_bits)? else {
         return Ok(None);
     };
     let count = sym.count();

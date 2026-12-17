@@ -11,9 +11,7 @@ use crate::eval::EvalBudget;
 use crate::session::{dag_max_work, has_nat, is_mod3_eq2};
 use blind_bigint::Nat as BlindNat;
 use blind_codec::Limits as BlindLimits;
-use blind_core::proof_cert::{
-    export_lean4_region_theorem, prove_never_region_certificate, ProofAxiom,
-};
+use blind_core::proof_cert::{export_lean4_region_theorem, ProofAxiom};
 use blind_core::{Pool, StopResult};
 use limb_codec::{ast_nodes, format_blc, format_lam, Node as LimbNode, Rank};
 use limb_index::golf::{golf_tree, GolfConfig};
@@ -299,7 +297,7 @@ pub fn prove_blind_stop(
         }
         StopResult::Never => {
             let (cert_tag, lean_cert) =
-                match prove_never_region_certificate(&ir, &init_nat, stop_var, Some(&pid_nat)) {
+                match pool.prove_never(&ir, &init_nat, stop_var, Some(&pid_nat)) {
                     Some(cert) => (
                         Some(blind_axiom_tag(&cert.axiom).to_owned()),
                         Some(export_lean4_region_theorem(&ir, &init_nat, &cert)),

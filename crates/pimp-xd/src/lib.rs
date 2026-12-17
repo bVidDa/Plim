@@ -7,6 +7,7 @@ pub mod compile;
 pub mod imports;
 pub mod parser;
 pub mod runtime;
+mod runtime_helpers;
 
 pub use ast::{AssignStmt, FuncDef, Script, Stmt, SurfaceExpr, XdError};
 pub use blind_prog::{parse_blind_program, CompiledBlindProgram};

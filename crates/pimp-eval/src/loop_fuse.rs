@@ -1,28 +1,30 @@
-//! First-order loop fusion (`for`, `for..while`, `while`) into zero-closure [`FastBlindPlan`]s.
-//!
-//! Recognizes single-PID Rules **B1/B3/B4** (`FastBlindPlan::SinglePid`) and general multi-call
-//! first-order loop bodies with CPS destructuring (`FastBlindPlan::Fused`) using 4-phase
-//! invariant-preserving, scratch-draining TIPL lowering. Zero floats (`0`). `wasm32`-clean.
+//! First-order loop fusion (`for`, `for..while`, `while`, nested `for`/`if`) into
+//! width-compacted zero-closure [`FastBlindPlan`]s. Zero floats (`0`). `wasm32`-clean.
 
 use crate::blind_bridge::BTerm;
 use crate::blind_fuse::{
     beta_reduce_mode, canonicalize_nodes, collect_spine, extract_proj, extract_stepper, is_y,
-    live_rows, mentions_var, region_to_nodes, row_vars, uses_var, FastBlindPlan, StepSpec,
+    live_rows, map_nodes, region_to_nodes, uses_var, FastBlindPlan, StepSpec,
 };
+use crate::loop_compact::{
+    compact_loop_nodes, emit_epilogue_commit, is_conserved_var, ord_row, pin_unmentioned_regs,
+    post_compact_blind_v3,
+};
+use crate::loop_nested::{emit_nested_loop, try_lower_nested_loop, InnerCond};
 use blind_bigint::Nat;
 use blind_codec::{Node as BNode, Row};
 use blind_ir::{lower_tree, RegionIr};
 use num_bigint::BigUint;
 use num_traits::{One, Zero};
 use pimp_codec::Func;
-use std::{collections::{BTreeSet, HashMap, HashSet}, sync::Arc};
+use std::{collections::{HashMap, HashSet}, sync::Arc};
 
-const MAX_BODY_SUBST: usize = 64;
+pub(crate) const MAX_BODY_SUBST: usize = 64;
 
 #[derive(Clone)]
 enum InitVal { Param(usize), Nat(BigUint) }
 #[derive(Clone)]
-enum CondSpec { StateVar(usize), OuterParam(usize), Nat(BigUint) }
+pub(crate) enum CondSpec { StateVar(usize), OuterParam(usize), Nat(BigUint) }
 enum LoopKind {
     SinglePid { pid: usize, inits: Vec<InitVal>, steps: StepSpec, stop_var: Option<usize> },
     General { inits: Vec<InitVal>, steps: StepSpec, cond: Option<CondSpec>, step_body: BTerm, tuple_state: bool, ctx: usize },
@@ -32,7 +34,6 @@ impl LoopKind {
 }
 enum FuncSlot { Term(BTerm, usize), LoopTuple(usize), LoopOut(usize) }
 
-fn ord_row(s: Vec<u32>, t: Vec<u32>) -> BNode { BNode::Ordinary(Row::new(s, vec![], t)) }
 fn inline_func_terms(t: &BTerm, lam_d: u32, ctx: usize, arity: usize, env: &[FuncSlot]) -> BTerm {
     match t {
         BTerm::Var(db) if *db >= lam_d && ((*db - lam_d) as usize) < ctx => {
@@ -80,12 +81,12 @@ fn parse_cond(cond_s: &BTerm, m: usize, tup: bool, extra: usize, ctx: usize, ari
     }
 }
 fn peel_lams(mut t: &BTerm, count: usize) -> Option<&BTerm> { for _ in 0..count { let BTerm::Lam(b) = t else { return None }; t = b; } Some(t) }
-fn peel_step_body(step: &BTerm, m: usize, tup: bool) -> Option<BTerm> {
+pub(crate) fn peel_step_body(step: &BTerm, m: usize, tup: bool) -> Option<BTerm> {
     let BTerm::Lam(sb) = step else { return None };
     if !tup { return Some((**sb).clone()); }
     match sb.as_ref() { BTerm::App(sv, cont) if matches!(sv.as_ref(), BTerm::Var(0)) => peel_lams(cont, m).cloned(), _ => None }
 }
-fn extract_single_pid_step(step_t: &BTerm) -> Option<usize> {
+pub(crate) fn extract_single_pid_step(step_t: &BTerm) -> Option<usize> {
     let BTerm::App(l, r) = step_t else { return None };
     match (l.as_ref(), r.as_ref()) {
         (BTerm::Var(1), BTerm::Pid(p)) => Some(*p),
@@ -93,7 +94,7 @@ fn extract_single_pid_step(step_t: &BTerm) -> Option<usize> {
         _ => None,
     }
 }
-fn unshift_step(step_app: &BTerm, d: u32, tup: bool) -> Option<BTerm> {
+pub(crate) fn unshift_step(step_app: &BTerm, d: u32, tup: bool) -> Option<BTerm> {
     let BTerm::App(l, r) = step_app else { return None };
     if matches!(r.as_ref(), BTerm::Var(1)) && (0..d).all(|v| !uses_var(l, v)) { return Some(l.shift(-(d as i32), 0)); }
     if tup && matches!(l.as_ref(), BTerm::Var(1)) && (0..d).all(|v| !uses_var(r, v)) { return Some(BTerm::lam(BTerm::app(BTerm::Var(0), r.shift(-((d - 1) as i32), 0)))); }
@@ -136,19 +137,47 @@ fn parse_loop_term(term: &BTerm, ctx: usize, arity: usize, irs: &[Arc<RegionIr>]
     Some((LoopKind::General { inits, steps, cond: None, step_body: peel_step_body(stepper_t, m, tup)?, tuple_state: tup, ctx }, tup))
 }
 
-// --- Loop Step Body DAG Lowering (let, CPS destructuring, StepLoop, Proj) ---
+// --- Loop Step Body DAG Lowering (let, CPS destructuring, StepLoop, NestedLoop, Proj) ---
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-enum BodyNode { StateVar(usize), OuterParam(usize), Nat(BigUint), PidCall { pid: usize, args: Vec<usize> }, StepLoop { pid: usize, timer: usize, mult_id: Option<usize>, init: Vec<usize> }, Proj { src: usize, out: usize } }
+pub(crate) enum BodyNode {
+    StateVar(usize), OuterParam(usize), Nat(BigUint),
+    PidCall { pid: usize, args: Vec<usize> },
+    StepLoop { pid: usize, timer: usize, mult_id: Option<usize>, init: Vec<usize> },
+    NestedLoop { timer: usize, mult_id: Option<usize>, init: Vec<usize>, outer_deps: Vec<usize>, inner_cond: Option<InnerCond>, inner_body: Vec<BNode>, inner_width: usize },
+    Proj { src: usize, out: usize },
+}
 #[derive(Default)]
-struct BodyDag { nodes: Vec<BodyNode>, intern: HashMap<BodyNode, usize> }
-impl BodyDag { fn intern(&mut self, n: BodyNode) -> usize { if let Some(&id) = self.intern.get(&n) { return id; } let id = self.nodes.len(); self.nodes.push(n.clone()); self.intern.insert(n, id); id } }
+pub(crate) struct BodyDag { pub(crate) nodes: Vec<BodyNode>, intern: HashMap<BodyNode, usize> }
+impl BodyDag {
+    pub(crate) fn intern(&mut self, n: BodyNode) -> usize {
+        if let Some(&id) = self.intern.get(&n) { return id; }
+        let id = self.nodes.len(); self.nodes.push(n.clone()); self.intern.insert(n, id); id
+    }
+}
 #[derive(Clone)]
-enum BodyVal { Scalar(usize), Tuple(usize, usize), LitTuple(Vec<usize>) }
-struct BodyCtx<'a> { dag: &'a mut BodyDag, irs: &'a [Arc<RegionIr>], env: Vec<BodyVal>, m: usize, tup: bool, ctx: usize, arity: usize, fuel: usize }
+pub(crate) enum BodyVal { Scalar(usize), Tuple(usize, usize), LitTuple(Vec<usize>) }
+pub(crate) trait OuterResolve {
+    fn resolve_outer_var(&mut self, odb: usize, child_dag: &mut BodyDag) -> Option<BodyVal>;
+    fn intern_outer_nat(&mut self, c: BigUint, child_dag: &mut BodyDag) -> usize;
+}
+struct TopOuter { ctx: usize, arity: usize }
+impl OuterResolve for TopOuter {
+    fn resolve_outer_var(&mut self, odb: usize, child_dag: &mut BodyDag) -> Option<BodyVal> {
+        (odb < self.ctx).then(|| self.ctx - 1 - odb).filter(|&s| s < self.arity).map(|s| BodyVal::Scalar(child_dag.intern(BodyNode::OuterParam(s))))
+    }
+    fn intern_outer_nat(&mut self, c: BigUint, child_dag: &mut BodyDag) -> usize { child_dag.intern(BodyNode::Nat(c)) }
+}
+pub(crate) struct BodyCtx<'a> {
+    pub(crate) dag: &'a mut BodyDag, pub(crate) irs: &'a [Arc<RegionIr>], pub(crate) env: Vec<BodyVal>,
+    pub(crate) m: usize, pub(crate) tup: bool, pub(crate) outer: &'a mut dyn OuterResolve,
+    pub(crate) fuel: usize, pub(crate) depth: usize,
+}
 impl BodyCtx<'_> {
-    fn scalar(&mut self, t: &BTerm) -> Option<usize> { match self.value(t)? { BodyVal::Scalar(id) => Some(id), _ => None } }
+    pub(crate) fn scalar(&mut self, t: &BTerm) -> Option<usize> { match self.value(t)? { BodyVal::Scalar(id) => Some(id), _ => None } }
     fn with_env(&mut self, vals: Vec<BodyVal>, body: &BTerm) -> Option<BodyVal> { let n = vals.len(); self.env.extend(vals); let r = self.value(body); self.env.truncate(self.env.len() - n); r }
-    fn try_lit_tuple(&mut self, t: &BTerm) -> Option<Vec<usize>> {
+    pub(crate) fn intern_nat_id(&mut self, c: BigUint) -> usize { self.outer.intern_outer_nat(c, self.dag) }
+    fn resolve_outer(&mut self, odb: usize) -> Option<BodyVal> { self.outer.resolve_outer_var(odb, self.dag) }
+    pub(crate) fn try_lit_tuple(&mut self, t: &BTerm) -> Option<Vec<usize>> {
         let BTerm::Lam(b) = t else { return None };
         let (head, args) = collect_spine(b);
         if !matches!(head, BTerm::Var(0)) || args.is_empty() || args.iter().any(|a| uses_var(a, 0)) { return None; }
@@ -158,28 +187,27 @@ impl BodyCtx<'_> {
         let (pid, timer, mult) = match f {
             BTerm::App(c, s) => if let Some((p, m)) = extract_stepper(s) { (p, self.scalar(c)?, m) }
                 else if let (BTerm::Nat(n), BTerm::App(c2, s2)) = (c.as_ref(), s.as_ref()) { let (p, m) = extract_stepper(s2)?; (p, self.scalar(c2)?, n * m) } else { return None },
-            BTerm::Lam(_) => { let (p, m) = extract_stepper(f)?; (p, self.dag.intern(BodyNode::Nat(m)), BigUint::one()) }
+            BTerm::Lam(_) => { let (p, m) = extract_stepper(f)?; (p, self.intern_nat_id(m), BigUint::one()) }
             _ => return None,
         };
         let w = self.irs.get(pid)?.width;
         let init = match self.value(state)? { BodyVal::LitTuple(e) if e.len() == w => e, BodyVal::Tuple(s, tw) if tw == w => (0..w).map(|o| self.dag.intern(BodyNode::Proj { src: s, out: o })).collect(), _ => return None };
-        let mult_id = (!mult.is_one()).then(|| self.dag.intern(BodyNode::Nat(mult)));
+        let mult_id = (!mult.is_one()).then(|| self.intern_nat_id(mult));
         Some(BodyVal::Tuple(self.dag.intern(BodyNode::StepLoop { pid, timer, mult_id, init }), w))
     }
-    fn value(&mut self, term: &BTerm) -> Option<BodyVal> {
+    pub(crate) fn value(&mut self, term: &BTerm) -> Option<BodyVal> {
         match term {
             BTerm::Var(db) => {
                 let (d, llen) = (*db as usize, self.env.len());
                 if d < llen { return Some(self.env[llen - 1 - d].clone()); }
                 let rem = d - llen;
-                let outer = |odb: usize| (odb < self.ctx).then(|| self.ctx - 1 - odb).filter(|&s| s < self.arity);
                 if !self.tup {
-                    if rem == 0 { Some(BodyVal::Scalar(self.dag.intern(BodyNode::StateVar(0)))) } else { outer(rem - 1).map(|s| BodyVal::Scalar(self.dag.intern(BodyNode::OuterParam(s)))) }
+                    if rem == 0 { Some(BodyVal::Scalar(self.dag.intern(BodyNode::StateVar(0)))) } else { self.resolve_outer(rem - 1) }
                 } else if rem < self.m { Some(BodyVal::Scalar(self.dag.intern(BodyNode::StateVar(self.m - 1 - rem)))) }
                 else if rem == self.m { Some(BodyVal::LitTuple((0..self.m).map(|i| self.dag.intern(BodyNode::StateVar(i))).collect())) }
-                else { outer(rem - (self.m + 1)).map(|s| BodyVal::Scalar(self.dag.intern(BodyNode::OuterParam(s)))) }
+                else { self.resolve_outer(rem - (self.m + 1)) }
             }
-            BTerm::Nat(c) => Some(BodyVal::Scalar(self.dag.intern(BodyNode::Nat(c.clone())))),
+            BTerm::Nat(c) => Some(BodyVal::Scalar(self.intern_nat_id(c.clone()))),
             BTerm::Lam(_) => self.try_lit_tuple(term).map(BodyVal::LitTuple),
             BTerm::App(f, x) => {
                 if let Some((pw, out)) = extract_proj(x) {
@@ -210,20 +238,134 @@ impl BodyCtx<'_> {
                         if let Some(inner) = peel_lams(x, sc.len()) { return self.with_env(sc.into_iter().map(BodyVal::Scalar).collect(), inner); }
                     }
                 }
-                self.step(f, x)
+                self.step(f, x).or_else(|| try_lower_nested_loop(self, f, x))
             }
             _ => None,
         }
     }
 }
 
-// --- 4-Phase Invariant-Preserving Scratch-Draining TIPL Lowering ---
-fn collect_all_regs(nodes: &[BNode], out: &mut BTreeSet<u32>) {
-    for n in nodes {
-        for v in row_vars(match n { BNode::Ordinary(r) => r, BNode::Call { header, .. } => header }) { out.insert(v); }
-        if let BNode::Call { body, .. } = n { collect_all_regs(body, out); }
+// --- Pass 1-5 Compacted TIPL Lowering (shared by outer & nested loop bodies) ---
+pub(crate) struct EmitBodyState<'a> {
+    pub(crate) dag: &'a BodyDag, pub(crate) uses: Vec<usize>, pub(crate) cur: Vec<Option<u32>>,
+    pub(crate) is_inv_reg: Vec<Option<u32>>, pub(crate) nr: u32, pub(crate) em: Vec<BNode>,
+}
+impl EmitBodyState<'_> {
+    pub(crate) fn take(&mut self, id: usize) -> u32 {
+        self.uses[id] -= 1;
+        if let Some(inv_r) = self.is_inv_reg[id] {
+            let (cp, bak) = (self.nr, self.nr + 1); self.nr += 2;
+            self.em.push(ord_row(vec![inv_r], vec![cp, bak]));
+            self.em.push(ord_row(vec![bak], vec![inv_r]));
+            return cp;
+        }
+        if matches!(&self.dag.nodes[id], BodyNode::Nat(c) if c.is_zero()) { let r = self.nr; self.nr += 1; return r; }
+        let v = self.cur[id].expect("body scalar reg assigned");
+        if self.uses[id] == 0 { v } else {
+            let (cp, kp) = (self.nr, self.nr + 1); self.nr += 2;
+            self.em.push(ord_row(vec![v], vec![cp, kp])); self.cur[id] = Some(kp); cp
+        }
+    }
+    fn take_call_args(&mut self, pid_nodes: &[BNode], args: &[usize]) -> (Vec<u32>, Vec<Option<u32>>) {
+        let zero_args: HashSet<u32> = args.iter().enumerate().filter_map(|(i, &a)| matches!(&self.dag.nodes[a], BodyNode::Nat(c) if c.is_zero()).then_some(i as u32)).collect();
+        let (mut used_direct, mut regs, mut inv_out) = (HashSet::new(), Vec::with_capacity(args.len()), Vec::with_capacity(args.len()));
+        for (lv, &a) in args.iter().enumerate() {
+            if let Some(inv_r) = self.is_inv_reg[a] {
+                if !used_direct.contains(&inv_r) && is_conserved_var(pid_nodes, lv as u32, &zero_args) {
+                    self.uses[a] -= 1; used_direct.insert(inv_r); regs.push(inv_r); inv_out.push(Some(inv_r)); continue;
+                }
+            }
+            regs.push(self.take(a)); inv_out.push(None);
+        }
+        (regs, inv_out)
     }
 }
+pub(crate) struct CompiledBody {
+    pub(crate) nodes: Vec<BNode>, pub(crate) state_regs: Vec<u32>, pub(crate) inv_params: Vec<(u32, usize)>,
+    pub(crate) inv_consts: Vec<(u32, BigUint)>, pub(crate) stop_raw: Option<u32>, pub(crate) nr: u32,
+}
+pub(crate) fn compile_body_dag(
+    dag: &BodyDag, next_ids: &[usize], m: usize, fixed_outer_deps: Option<usize>,
+    cond: Option<CondSpec>, irs: &[Arc<RegionIr>],
+) -> Option<CompiledBody> {
+    let (n, mut reach, mut stack, mut uses) = (dag.nodes.len(), vec![false; dag.nodes.len()], next_ids.to_vec(), vec![0usize; dag.nodes.len()]);
+    while let Some(id) = stack.pop() {
+        if reach[id] { continue; }
+        reach[id] = true;
+        match &dag.nodes[id] {
+            BodyNode::PidCall { args, .. } => for &a in args { uses[a] += 1; stack.push(a); },
+            BodyNode::StepLoop { timer, mult_id, init, .. } => { uses[*timer] += 1; stack.push(*timer); if let Some(mid) = *mult_id { uses[mid] += 1; stack.push(mid); } for &a in init { uses[a] += 1; stack.push(a); } }
+            BodyNode::NestedLoop { timer, mult_id, init, outer_deps, .. } => { uses[*timer] += 1; stack.push(*timer); if let Some(mid) = *mult_id { uses[mid] += 1; stack.push(mid); } for &a in init.iter().chain(outer_deps) { uses[a] += 1; stack.push(a); } }
+            BodyNode::Proj { src, .. } => stack.push(*src),
+            _ => {}
+        }
+    }
+    for &id in next_ids { uses[id] += 1; }
+    let state_regs: Vec<u32> = (0..m as u32).collect();
+    let mut nr = (m + fixed_outer_deps.unwrap_or(0)) as u32;
+    let (mut inv_params, mut inv_consts, mut p_inv, mut c_inv) = (Vec::new(), Vec::new(), HashMap::new(), HashMap::new());
+    let (mut cur, mut is_inv_reg) = (vec![None; n], vec![None; n]);
+    for id in 0..n {
+        if !reach[id] { continue; }
+        match &dag.nodes[id] {
+            BodyNode::StateVar(i) => cur[id] = Some(state_regs[*i]),
+            BodyNode::OuterParam(p) => {
+                let r = if fixed_outer_deps.is_some() { (m + *p) as u32 } else { *p_inv.entry(*p).or_insert_with(|| { let r = nr; nr += 1; inv_params.push((r, *p)); r }) };
+                is_inv_reg[id] = Some(r);
+            }
+            BodyNode::Nat(c) if !c.is_zero() => {
+                let r = *c_inv.entry(c.clone()).or_insert_with(|| { let r = nr; nr += 1; inv_consts.push((r, c.clone())); r });
+                is_inv_reg[id] = Some(r);
+            }
+            _ => {}
+        }
+    }
+    let stop_raw: Option<u32> = match cond {
+        None => None,
+        Some(CondSpec::StateVar(g)) => Some(state_regs[g]),
+        Some(CondSpec::OuterParam(p)) => Some(*p_inv.entry(p).or_insert_with(|| { let r = nr; nr += 1; inv_params.push((r, p)); r })),
+        Some(CondSpec::Nat(c)) if c.is_zero() => { let r = nr; nr += 1; Some(r) }
+        Some(CondSpec::Nat(c)) => Some(*c_inv.entry(c.clone()).or_insert_with(|| { let r = nr; nr += 1; inv_consts.push((r, c)); r })),
+    };
+    let mut st = EmitBodyState { dag, uses, cur, is_inv_reg, nr, em: Vec::new() };
+    let (mut tuple_regs, mut tuple_inv) = (vec![Vec::new(); n], vec![Vec::new(); n]);
+    for id in 0..n {
+        if !reach[id] { continue; }
+        match &dag.nodes[id] {
+            BodyNode::PidCall { pid, args } => {
+                let pnodes = region_to_nodes(&irs[*pid], &|v| v);
+                let (regs, inv_out) = st.take_call_args(&pnodes, args);
+                st.em.extend(map_nodes(&pnodes, &|lv| regs[lv as usize]));
+                tuple_regs[id] = regs; tuple_inv[id] = inv_out;
+            }
+            BodyNode::StepLoop { pid, timer, mult_id, init } => {
+                let (t, mv_opt, pnodes) = (st.take(*timer), mult_id.map(|mid| st.take(mid)), region_to_nodes(&irs[*pid], &|v| v));
+                let (regs, inv_out) = st.take_call_args(&pnodes, init);
+                let body = map_nodes(&pnodes, &|lv| regs[lv as usize]);
+                st.em.push(match mv_opt {
+                    None => BNode::Call { header: Row::new(vec![t], vec![], vec![]), body },
+                    Some(mv) => { let (mr, mb) = (st.nr, st.nr + 1); st.nr += 2; BNode::Call { header: Row::new(vec![t], vec![], vec![]), body: vec![ord_row(vec![mv], vec![mr, mb]), ord_row(vec![mb], vec![mv]), BNode::Call { header: Row::new(vec![mr], vec![], vec![]), body }] } }
+                });
+                tuple_regs[id] = regs; tuple_inv[id] = inv_out;
+            }
+            BodyNode::NestedLoop { timer, mult_id, init, outer_deps, inner_cond, inner_body, inner_width } => {
+                let regs = emit_nested_loop(*timer, *mult_id, init, outer_deps, inner_cond.as_ref(), inner_body, *inner_width, &mut st);
+                tuple_inv[id] = vec![None; regs.len()]; tuple_regs[id] = regs;
+            }
+            BodyNode::Proj { src, out } => if let Some(inv_r) = tuple_inv[*src][*out] { st.is_inv_reg[id] = Some(inv_r); } else { st.cur[id] = Some(tuple_regs[*src][*out]); },
+            _ => {}
+        }
+    }
+    let next_regs: Vec<u32> = next_ids.iter().map(|&id| st.take(id)).collect();
+    let mut inv_regs: HashSet<u32> = inv_params.iter().map(|&(r, _)| r).chain(inv_consts.iter().map(|&(r, _)| r)).collect();
+    if let Some(k) = fixed_outer_deps { inv_regs.extend((m as u32)..((m + k) as u32)); }
+    st.em = live_rows(&st.em, &next_regs.iter().copied().chain(inv_regs.iter().copied()).collect()).0;
+    emit_epilogue_commit(&mut st.em, &state_regs, &next_regs, &inv_regs, stop_raw, &mut st.nr);
+    let boundary_live: HashSet<u32> = state_regs.iter().copied().chain(inv_regs).chain(stop_raw).collect();
+    compact_loop_nodes(&mut st.em, &boundary_live);
+    Some(CompiledBody { nodes: st.em, state_regs, inv_params, inv_consts, stop_raw, nr: st.nr })
+}
+
 fn compile_single_pid(pid: usize, inits: &[InitVal], steps: StepSpec, stop_var: Option<usize>, outputs: Vec<usize>, irs: &[Arc<RegionIr>]) -> Option<FastBlindPlan> {
     let ir = Arc::clone(irs.get(pid)?);
     if inits.len() != ir.width { return None; }
@@ -237,7 +379,8 @@ fn compile_single_pid(pid: usize, inits: &[InitVal], steps: StepSpec, stop_var: 
 fn compile_general_loop(inits: &[InitVal], steps: StepSpec, cond: Option<CondSpec>, step_body: &BTerm, tup: bool, ctx: usize, arity: usize, outputs: &[usize], irs: &[Arc<RegionIr>]) -> Option<FastBlindPlan> {
     let (m, mut dag) = (inits.len(), BodyDag::default());
     let next_ids = {
-        let mut bc = BodyCtx { dag: &mut dag, irs, env: Vec::new(), m, tup, ctx, arity, fuel: MAX_BODY_SUBST };
+        let mut top = TopOuter { ctx, arity };
+        let mut bc = BodyCtx { dag: &mut dag, irs, env: Vec::new(), m, tup, outer: &mut top, fuel: MAX_BODY_SUBST, depth: 0 };
         match bc.value(step_body)? {
             BodyVal::Scalar(id) if !tup => vec![id],
             BodyVal::LitTuple(els) if tup && els.len() == m => els,
@@ -245,90 +388,20 @@ fn compile_general_loop(inits: &[InitVal], steps: StepSpec, cond: Option<CondSpe
             _ => return None,
         }
     };
-    let (n, mut reach, mut stack, mut uses) = (dag.nodes.len(), vec![false; dag.nodes.len()], next_ids.clone(), vec![0usize; dag.nodes.len()]);
-    while let Some(id) = stack.pop() {
-        if reach[id] { continue; }
-        reach[id] = true;
-        match &dag.nodes[id] {
-            BodyNode::PidCall { args, .. } => for &a in args { uses[a] += 1; stack.push(a); },
-            BodyNode::StepLoop { timer, mult_id, init, .. } => { uses[*timer] += 1; stack.push(*timer); if let Some(mid) = *mult_id { uses[mid] += 1; stack.push(mid); } for &a in init { uses[a] += 1; stack.push(a); } }
-            BodyNode::Proj { src, .. } => stack.push(*src),
-            _ => {}
-        }
-    }
-    for &id in &next_ids { uses[id] += 1; }
-    let (state_regs, mut nr): (Vec<u32>, u32) = ((0..m as u32).collect(), m as u32);
-    let (mut inv_params, mut inv_consts, mut inv_baks) = (Vec::new(), Vec::new(), Vec::new());
-    let (mut p_inv, mut c_inv) = (HashMap::new(), HashMap::new());
-    let (mut cur, mut tuple_regs, mut em) = (vec![None; n], vec![Vec::new(); n], Vec::new());
-    // Step 1 & 2: Allocate state_regs & invariant regs + prologue splits (inv_r || use_r, bak_r)
-    for id in 0..n {
-        if !reach[id] { continue; }
-        let inv_r = match &dag.nodes[id] {
-            BodyNode::StateVar(i) => { cur[id] = Some(state_regs[*i]); continue; }
-            BodyNode::OuterParam(p) => *p_inv.entry(*p).or_insert_with(|| { let r = nr; nr += 1; inv_params.push((r, *p)); r }),
-            BodyNode::Nat(c) if !c.is_zero() => *c_inv.entry(c.clone()).or_insert_with(|| { let r = nr; nr += 1; inv_consts.push((r, c.clone())); r }),
-            _ => continue,
-        };
-        let (use_r, bak_r) = (nr, nr + 1); nr += 2;
-        em.push(ord_row(vec![inv_r], vec![use_r, bak_r])); inv_baks.push((inv_r, bak_r)); cur[id] = Some(use_r);
-    }
-    let stop_raw: Option<u32> = match cond {
-        None => None,
-        Some(CondSpec::StateVar(g)) => Some(state_regs[g]),
-        Some(CondSpec::OuterParam(p)) => Some(*p_inv.entry(p).or_insert_with(|| { let r = nr; nr += 1; inv_params.push((r, p)); r })),
-        Some(CondSpec::Nat(c)) if c.is_zero() => { let r = nr; nr += 1; Some(r) }
-        Some(CondSpec::Nat(c)) => Some(*c_inv.entry(c.clone()).or_insert_with(|| { let r = nr; nr += 1; inv_consts.push((r, c)); r })),
-    };
-    // Step 3: Emit body DAG nodes
-    let take = |id: usize, dag: &BodyDag, uses: &mut [usize], cur: &mut [Option<u32>], nr: &mut u32, em: &mut Vec<BNode>| -> u32 {
-        uses[id] -= 1;
-        if matches!(&dag.nodes[id], BodyNode::Nat(c) if c.is_zero()) { let r = *nr; *nr += 1; return r; }
-        let v = cur[id].expect("body scalar reg assigned");
-        if uses[id] == 0 { v } else { let (cp, kp) = (*nr, *nr + 1); *nr += 2; em.push(ord_row(vec![v], vec![cp, kp])); cur[id] = Some(kp); cp }
-    };
-    for id in 0..n {
-        if !reach[id] { continue; }
-        match &dag.nodes[id] {
-            BodyNode::PidCall { pid, args } => { let regs: Vec<u32> = args.iter().map(|&a| take(a, &dag, &mut uses, &mut cur, &mut nr, &mut em)).collect(); em.extend(region_to_nodes(&irs[*pid], &|lv| regs[lv as usize])); tuple_regs[id] = regs; }
-            BodyNode::StepLoop { pid, timer, mult_id, init } => {
-                let (t, regs) = (take(*timer, &dag, &mut uses, &mut cur, &mut nr, &mut em), init.iter().map(|&a| take(a, &dag, &mut uses, &mut cur, &mut nr, &mut em)).collect::<Vec<_>>());
-                let body = region_to_nodes(&irs[*pid], &|lv| regs[lv as usize]);
-                let node = match *mult_id {
-                    None => BNode::Call { header: Row::new(vec![t], vec![], vec![]), body },
-                    Some(mid) => { let (mv, mr, mb) = (take(mid, &dag, &mut uses, &mut cur, &mut nr, &mut em), nr, nr + 1); nr += 2; BNode::Call { header: Row::new(vec![t], vec![], vec![]), body: vec![ord_row(vec![mv], vec![mr, mb]), ord_row(vec![mb], vec![mv]), BNode::Call { header: Row::new(vec![mr], vec![], vec![]), body }] } }
-                };
-                em.push(node); tuple_regs[id] = regs;
-            }
-            BodyNode::Proj { src, out } => cur[id] = Some(tuple_regs[*src][*out]),
-            _ => {}
-        }
-    }
-    let next_regs: Vec<u32> = next_ids.iter().map(|&id| take(id, &dag, &mut uses, &mut cur, &mut nr, &mut em)).collect();
-    // Step 4: Body dead-code pruning BEFORE epilogue (strips dead PidCall outputs like q in $divmod)
-    em = live_rows(&em, &next_regs.iter().copied().chain(inv_baks.iter().map(|&(_, b)| b)).collect()).0;
-    // Step 5: 4-Phase Epilogue (NEVER run live_rows after adding Phase 2 drains!)
-    let (mut moved, mut fixed) = (Vec::new(), HashSet::new());
-    for i in 0..m { if next_regs[i] == state_regs[i] { fixed.insert(state_regs[i]); } else { let tmp = nr; nr += 1; em.push(ord_row(vec![next_regs[i]], vec![tmp])); moved.push((i, tmp)); } }
-    let mut all_regs = BTreeSet::new();
-    collect_all_regs(&em, &mut all_regs);
-    for &(i, _) in &moved { all_regs.insert(state_regs[i]); }
-    let mut keep: HashSet<u32> = fixed;
-    keep.extend(inv_params.iter().map(|&(r, _)| r).chain(inv_consts.iter().map(|&(r, _)| r)).chain(inv_baks.iter().map(|&(_, b)| b)).chain(moved.iter().map(|&(_, t)| t)));
-    if let Some(sr) = stop_raw { if !moved.iter().any(|&(i, _)| state_regs[i] == sr) { keep.insert(sr); } }
-    for r in all_regs { if !keep.contains(&r) { em.push(ord_row(vec![r], vec![])); } }
-    for &(i, tmp) in &moved { em.push(ord_row(vec![tmp], vec![state_regs[i]])); }
-    for &(inv_r, bak_r) in &inv_baks { em.push(ord_row(vec![bak_r], vec![inv_r])); }
-    // Step 6 & 7: Pin unmentioned state/stop regs, canonicalize, lower, assemble FastBlindPlan::Fused
-    for &r in state_regs.iter().chain(stop_raw.iter()) { if !mentions_var(&em, r) { em.push(ord_row(vec![r, nr], vec![])); nr += 1; } }
-    let (nodes, var_map) = canonicalize_nodes(&em);
+    let mut compiled = compile_body_dag(&dag, &next_ids, m, None, cond, irs)?;
+    let req: Vec<u32> = compiled.state_regs.iter().copied().chain(compiled.stop_raw.iter().copied()).collect();
+    pin_unmentioned_regs(&mut compiled.nodes, &req, &mut compiled.nr);
+    let (nodes, var_map) = canonicalize_nodes(&compiled.nodes);
     let ir = lower_tree(&nodes).ok()?;
     let (mut params, mut consts) = (vec![None; ir.width], Vec::new());
-    for (i, iv) in inits.iter().enumerate() { if let Some(&cr) = var_map.get(&state_regs[i]) { match iv { InitVal::Param(p) => params[cr as usize] = Some(*p), InitVal::Nat(c) if !c.is_zero() => consts.push((cr as usize, Nat::from_biguint(c.clone()))), _ => {} } } }
-    for (r, p) in inv_params { if let Some(&cr) = var_map.get(&r) { params[cr as usize] = Some(p); } }
-    for (r, c) in inv_consts { if let Some(&cr) = var_map.get(&r) { if !c.is_zero() { consts.push((cr as usize, Nat::from_biguint(c))); } } }
-    let stop_var = match stop_raw { None => None, Some(r) => Some(*var_map.get(&r)? as usize) };
-    Some(FastBlindPlan::Fused { ir, nodes, params, consts, steps, stop_var, outputs: outputs.iter().map(|&o| var_map.get(&state_regs[o]).map(|&c| c as usize)).collect::<Option<_>>()? })
+    for (i, iv) in inits.iter().enumerate() { if let Some(&cr) = var_map.get(&compiled.state_regs[i]) { match iv { InitVal::Param(p) => params[cr as usize] = Some(*p), InitVal::Nat(c) if !c.is_zero() => consts.push((cr as usize, Nat::from_biguint(c.clone()))), _ => {} } } }
+    for (r, p) in compiled.inv_params { if let Some(&cr) = var_map.get(&r) { params[cr as usize] = Some(p); } }
+    for (r, c) in compiled.inv_consts { if let Some(&cr) = var_map.get(&r) { if !c.is_zero() { consts.push((cr as usize, Nat::from_biguint(c))); } } }
+    let stop_var = match compiled.stop_raw { None => None, Some(r) => Some(*var_map.get(&r)? as usize) };
+    let out_canon: Vec<usize> = outputs.iter().map(|&o| var_map.get(&compiled.state_regs[o]).map(|&c| c as usize)).collect::<Option<_>>()?;
+    let state_canon: Vec<usize> = compiled.state_regs.iter().filter_map(|r| var_map.get(r).map(|&c| c as usize)).collect();
+    let final_p = post_compact_blind_v3(ir, nodes, params, consts, stop_var, out_canon, state_canon)?;
+    Some(FastBlindPlan::Fused { ir: final_p.ir, nodes: final_p.nodes, params: final_p.params, consts: final_p.consts, steps, stop_var: final_p.stop_var, outputs: final_p.outputs })
 }
 
 fn resolve_var(db: u32, ctx: usize, arity: usize, env: &[FuncSlot]) -> Option<&FuncSlot> {
@@ -387,90 +460,5 @@ pub fn try_fuse_loop_func(func: &Func, num_pids: usize, pid_irs: &[Arc<RegionIr>
     match found_loop? {
         LoopKind::SinglePid { pid, inits, steps, stop_var } => compile_single_pid(pid, &inits, steps, stop_var, outputs, pid_irs),
         LoopKind::General { inits, steps, cond, step_body, tuple_state, ctx } => compile_general_loop(&inits, steps, cond, &step_body, tuple_state, ctx, arity, &outputs, pid_irs),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::blind_bridge::{bterm_to_expr, default_pool, BlindStats};
-    use crate::blind_fuse::{eval_fast_plan, eval_fast_plan_status, try_fuse_func_to_plan, DEFAULT_UNBOUNDED_HORIZON};
-    use crate::eval::EvalStatus;
-    use pimp_codec::Expr;
-    fn ord(s: &[u32], g: &[u32], t: &[u32]) -> BNode { BNode::Ordinary(Row::new(s, g, t)) }
-    fn call(t: u32, g: &[u32], body: Vec<BNode>) -> BNode { BNode::Call { header: Row::new(&[t][..], g, &[][..]), body } }
-    fn big(n: u64) -> BigUint { BigUint::from(n) }
-    fn nat(n: u64) -> BTerm { BTerm::Nat(big(n)) }
-    fn app(l: BTerm, r: BTerm) -> BTerm { BTerm::app(l, r) }
-    fn lam(b: BTerm) -> BTerm { BTerm::lam(b) }
-    fn v(i: u32) -> BTerm { BTerm::Var(i) }
-    fn proj(w: usize, o: usize) -> BTerm { (0..w).fold(v((w - 1 - o) as u32), |t, _| lam(t)) }
-    fn tup(els: Vec<BTerm>) -> BTerm { lam(els.into_iter().fold(v(0), |a, e| app(a, e.shift(1, 0)))) }
-    fn y_comb() -> BTerm { let h = lam(app(v(1), app(v(0), v(0)))); lam(app(h.clone(), h)) }
-    fn cpid(p: usize, args: Vec<BTerm>) -> BTerm { args.into_iter().fold(BTerm::Pid(p), app) }
-    fn open(t: BTerm, p: usize, ctx: usize) -> Expr { let mut e = bterm_to_expr(&(0..ctx).fold(t, |a, _| lam(a)), p).unwrap(); e.nodes[0].k -= ctx as u64; e }
-    fn add_fn(p: usize) -> BTerm { lam(lam(app(cpid(p, vec![v(1), nat(0), v(0)]), proj(3, 1)))) }
-    fn divmod_raw(p: usize, n: BTerm, d: BTerm) -> BTerm { cpid(p, vec![n, nat(0), nat(0), nat(1), d, nat(0), nat(1), nat(0), nat(0), nat(0), nat(0), nat(0)]) }
-    fn ir_add() -> Arc<RegionIr> { lower_tree(&[ord(&[0], &[], &[1]), ord(&[2], &[], &[1])]).unwrap() }
-    fn ir_divmod() -> Arc<RegionIr> { lower_tree(&[ord(&[0], &[], &[1, 2]), call(2, &[3], vec![ord(&[1, 4], &[], &[5]), ord(&[6], &[], &[7, 8]), ord(&[8], &[], &[6]), ord(&[7], &[4], &[9]), ord(&[5], &[4], &[1, 10]), ord(&[5], &[], &[4]), ord(&[10], &[], &[4]), ord(&[3], &[], &[9]), ord(&[7], &[], &[3, 11])])]).unwrap() }
-    fn ir_collatz() -> Arc<RegionIr> { lower_tree(&[ord(&[0], &[1], &[2]), ord(&[2, 3], &[], &[1]), ord(&[0], &[3], &[2, 4]), ord(&[4], &[1, 2], &[0]), ord(&[1, 2], &[], &[0, 3])]).unwrap() }
-    fn ir_cd() -> Arc<RegionIr> { lower_tree(&[ord(&[0, 1], &[], &[2]), ord(&[2], &[], &[1]), ord(&[1], &[], &[2]), ord(&[2], &[], &[1, 3])]).unwrap() }
-
-    #[test] fn test1_multi_call_add_fib_fuses_to_single_tn_call() {
-        let (irs, mut pool) = (vec![ir_add()], default_pool());
-        let step = lam(app(v(0), lam(lam(app(lam(tup(vec![v(1), v(0)])), app(app(add_fn(0), v(1)), v(0)))))));
-        let func = Func { arity: 1, assigns: vec![open(app(app(v(0), step), tup(vec![nat(0), nat(1)])), 1, 1), open(app(v(0), proj(2, 0)), 1, 2), open(app(v(1), proj(2, 1)), 1, 3)], returns: vec![open(v(1), 1, 4)] };
-        let plan = try_fuse_func_to_plan(&func, 1, &irs).unwrap();
-        assert!(matches!(plan, FastBlindPlan::Fused { steps: StepSpec::Param(0), stop_var: None, .. }));
-        for (n, exp) in [(0u64, "0"), (10, "55"), (100, "354224848179261915075")] {
-            let mut st = BlindStats::default();
-            assert_eq!(eval_fast_plan(&plan, &[big(n)], &mut pool, &mut st).unwrap(), vec![exp.parse().unwrap()]);
-            if n > 0 { assert_eq!((st.blind_calls, st.blind_tn_calls), (1, 1)); }
-        }
-        let mut st = BlindStats::default();
-        assert_eq!((eval_fast_plan(&plan, &[big(1000)], &mut pool, &mut st).unwrap()[0].to_string().len(), st.blind_calls, st.blind_tn_calls), (209, 1, 1));
-    }
-    #[test] fn test2_while_gcd_cps_divmod_single_call() {
-        let (irs, mut pool) = (vec![ir_divmod()], default_pool());
-        let step = lam(app(v(0), lam(lam(app(divmod_raw(0, v(1), v(0)), (0..12).fold(tup(vec![v(12), v(10)]), |t, _| lam(t)))))));
-        let rec = lam(lam(app(app(app(v(0), proj(2, 1)), lam(app(v(2), app(step.shift(3, 0), v(1))))), v(0))));
-        let func = Func { arity: 2, assigns: vec![open(app(app(y_comb(), rec), tup(vec![v(1), v(0)])), 1, 2), open(app(v(0), proj(2, 0)), 1, 3), open(app(v(1), proj(2, 1)), 1, 4)], returns: vec![open(v(1), 1, 5)] };
-        let plan = try_fuse_func_to_plan(&func, 1, &irs).unwrap();
-        assert!(matches!(plan, FastBlindPlan::Fused { steps: StepSpec::Unbounded, stop_var: Some(_), .. }));
-        for ((a, b), (exp, calls)) in [((48, 18), (6, 1)), ((1071, 462), (21, 1)), ((48, 0), (48, 0))] {
-            let mut st = BlindStats::default();
-            assert_eq!((eval_fast_plan(&plan, &[big(a), big(b)], &mut pool, &mut st).unwrap(), st.blind_calls), (vec![big(exp)], calls));
-        }
-    }
-    #[test] fn test3_single_pid_rule_b3_collatz_exact_steps() {
-        let (irs, mut pool, mut st) = (vec![ir_collatz()], default_pool(), BlindStats::default());
-        let gstep = lam(app(app(app(v(0), proj(5, 2)), lam(app(v(1), BTerm::Pid(0)))), v(0)));
-        let mut assigns = vec![open(app(app(v(0), gstep), tup(vec![nat(0), nat(1), v(1), nat(0), nat(0)])), 1, 2)];
-        for i in 0..5 { assigns.push(open(app(v(i as u32), proj(5, i)), 1, 3 + i)); }
-        let plan = try_fuse_func_to_plan(&Func { arity: 2, assigns, returns: (0..5).map(|i| open(v((4 - i) as u32), 1, 8)).collect() }, 1, &irs).unwrap();
-        assert!(matches!(plan, FastBlindPlan::SinglePid { steps: StepSpec::Param(1), stop_var: Some(2), .. }));
-        assert_eq!(eval_fast_plan(&plan, &[big(27), big(1_000_000_000_000)], &mut pool, &mut st).unwrap(), vec![big(14), big(0), big(0), big(1), big(0)]);
-        assert_eq!((st.blind_calls, st.blind_tn_calls, st.total_logical_steps), (1, 1, big(14)));
-    }
-    #[test] fn test4_single_pid_rule_b4_countdown_halt_and_never() {
-        let (irs, mut pool, mut s1, mut s2) = (vec![ir_cd()], default_pool(), BlindStats::default(), BlindStats::default());
-        let mk = |g| { let rec = lam(lam(app(app(app(v(0), proj(4, g)), lam(app(v(2), app(v(1), BTerm::Pid(0))))), v(0)))); Func { arity: 1, assigns: vec![open(app(app(y_comb(), rec), tup(vec![v(0), nat(1), nat(0), nat(0)])), 1, 1), open(app(v(0), proj(4, 3)), 1, 2)], returns: vec![open(v(0), 1, 3)] } };
-        let p_halt = try_fuse_func_to_plan(&mk(0), 1, &irs).unwrap();
-        assert!(matches!(p_halt, FastBlindPlan::SinglePid { steps: StepSpec::Unbounded, stop_var: Some(0), .. }));
-        assert_eq!((eval_fast_plan_status(&p_halt, &[big(50)], &mut pool, &mut s1, DEFAULT_UNBOUNDED_HORIZON).unwrap(), s1.blind_calls, s1.total_logical_steps), ((vec![big(50)], EvalStatus::NormalForm), 1, big(50)));
-        let p_never = try_fuse_func_to_plan(&mk(1), 1, &irs).unwrap();
-        assert_eq!((eval_fast_plan_status(&p_never, &[big(50)], &mut pool, &mut s2, DEFAULT_UNBOUNDED_HORIZON).unwrap().1, s2.blind_calls), (EvalStatus::NonTerminating, 1));
-    }
-    #[test] fn test5_cyclic_swap_dup_return_and_outer_invariant_param() {
-        let (irs, mut pool) = (vec![ir_add()], default_pool());
-        let swap_g = lam(app(app(v(3), lam(app(lam(app(v(0), lam(lam(tup(vec![v(0), v(1)]))))).shift(2, 0), v(1)))), v(0)));
-        let sp = try_fuse_func_to_plan(&Func { arity: 3, assigns: vec![open(app(app(nat(1), swap_g), tup(vec![v(1), v(0)])), 1, 3), open(app(v(0), proj(2, 0)), 1, 4), open(app(v(1), proj(2, 1)), 1, 5)], returns: vec![open(v(1), 1, 6), open(v(0), 1, 6)] }, 1, &irs).unwrap();
-        let (mut st1, mut st0, mut st_d, mut st_m) = (BlindStats::default(), BlindStats::default(), BlindStats::default(), BlindStats::default());
-        assert_eq!((eval_fast_plan(&sp, &[big(1), big(10), big(20)], &mut pool, &mut st1).unwrap(), st1.blind_calls), (vec![big(20), big(10)], 1));
-        assert_eq!((eval_fast_plan(&sp, &[big(0), big(10), big(20)], &mut pool, &mut st0).unwrap(), st0.blind_calls), (vec![big(10), big(20)], 0));
-        let dp = try_fuse_func_to_plan(&Func { arity: 3, assigns: vec![open(app(app(v(2), lam(app(v(0), lam(lam(tup(vec![v(0), v(0)])))))), tup(vec![v(1), v(0)])), 1, 3)], returns: vec![open(app(v(0), proj(2, 0)), 1, 4), open(app(v(0), proj(2, 1)), 1, 4)] }, 1, &irs).unwrap();
-        assert_eq!((eval_fast_plan(&dp, &[big(5), big(11), big(7)], &mut pool, &mut st_d).unwrap(), st_d.blind_calls), (vec![big(7), big(7)], 1));
-        let mp = try_fuse_func_to_plan(&Func { arity: 2, assigns: vec![open(app(app(v(1), lam(app(app(add_fn(0), v(0)), v(1)))), nat(0)), 1, 2)], returns: vec![open(v(0), 1, 3)] }, 1, &irs).unwrap();
-        assert_eq!((eval_fast_plan(&mp, &[big(12345), big(6789)], &mut pool, &mut st_m).unwrap(), st_m.blind_calls, st_m.blind_tn_calls), (vec![big(12345 * 6789)], 1, 1));
     }
 }

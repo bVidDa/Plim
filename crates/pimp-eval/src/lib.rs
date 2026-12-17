@@ -6,10 +6,13 @@ pub mod affine;
 pub mod blind_bridge;
 pub mod blind_fuse;
 pub mod census;
+pub mod church_blind;
 pub mod dag;
 pub mod eval;
 pub mod limb_bridge;
+pub mod loop_compact;
 pub mod loop_fuse;
+mod loop_nested;
 pub mod prove_bridge;
 pub mod session;
 pub mod sym_nat;
@@ -30,17 +33,22 @@ pub use blind_fuse::{
     DEFAULT_UNBOUNDED_HORIZON,
 };
 pub use census::{census_eids, census_eids_with, census_fids, census_peids, CensusReport, EquivClass};
+pub use church_blind::{
+    recognize_compiled_pid, try_eval_compiled_church, try_eval_compiled_church_with_limits,
+    try_eval_compiled_pid, ChurchBlindResult, CompiledPid, DEFAULT_CHURCH_MAX_NODES,
+};
 pub use dag::{DagEngine, DagId, DagInfo, DagNode, DagResult, DagStatus};
 pub use eval::{
     eval_as_nat, eval_eid, eval_expr, eval_func, normal_form_eid, normalize, EvalBudget,
     EvalResult, EvalStatus,
 };
 pub use limb_bridge::{
-    curry_y_expr, eval_closed_symbolic_with_engine, eval_closed_symbolic_with_limb,
-    eval_lid_symbolic, has_beta_redex, is_curry_y_at, partial_eval_dag_with_engine,
-    partial_eval_dag_with_limb, partial_eval_with_engine, partial_eval_with_limb,
-    PartialEvalStats, SymbolicTowerResult,
+    curry_y_expr, eval_closed_symbol_with_engine, eval_closed_symbolic_with_engine,
+    eval_closed_symbolic_with_limb, eval_lid_symbolic, has_beta_redex, is_curry_y_at,
+    partial_eval_dag_with_engine, partial_eval_dag_with_limb, partial_eval_with_engine,
+    partial_eval_with_limb, PartialEvalStats, SymbolicTowerResult,
 };
+pub use limb_eval::grammar::{SizeRank, Symbol};
 pub use limb_index::golf::GolfConfig;
 pub use limb_index::Metric as GolfMetric;
 pub use limb_prove::tree::TreeProver;
