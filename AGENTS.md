@@ -1,6 +1,6 @@
 # Operational Guide for AI Agents (`Pimp-PLIM` / `Plim`)
 
-This file defines the mandatory invariants, repository boundaries, dependency workflow, and verification gates for agents working in **`Plim`** (`https://github.com/bVidDa/Plim`, release `v0.5.1`).
+This file defines the mandatory invariants, repository boundaries, dependency workflow, and verification gates for agents working in **`Plim`** (`https://github.com/bVidDa/Plim`, release `v0.5.2`).
 
 ---
 
@@ -24,9 +24,9 @@ Do **not** modify sibling repositories during `Plim` tasks. Route changes to the
 
 | Repository | Package / Version | Owns | Never Do From `Plim` |
 |---|---|---|---|
-| [`Plim`](https://github.com/bVidDa/Plim) | **`Pimp-PLIM`** (`v0.5.1`) | `eid-v1`/`fid-v1`/`peid-v1`/`pfid-v1` codecs, `.xd` parser & `loop` compiler, `XdSession`, `FastBlindPlan` / `loop_fuse`, `PID/PEID/FID/PFID -> LID` compiler, `pimp-cli` / `pimp-rpc-1`, `python/pimp/oracle.py`, `lean/Pimp/` | Do not duplicate Blind TIPL solvers or Limb BLC reducers inside `Plim` |
-| [`Blind`](https://github.com/bVidDa/Blind) | **`Blind-TIPL`** (`v3.0.0`) | Bijective counter machines (`PID`), `RegionIr`, `PhaseAtlas`, `Pool::evaluate`, `first_zero_until`, `prove_never_region_certificate`, Lean 4 region exporter | Never edit `../Blind` files |
-| [`Limb`](https://github.com/bVidDa/Limb) | **`Limb-TILC`** (`v1.0.0`) | Bijective pure-$\beta$ $\lambda$-calculus (`LID`), `limb-codec`, `limb-eval`, `limb-arith`, `limb-prove` (`TreeProver`, `BlcVerify.lean`, `golf_tree`, `Links.lean`), `limb-rpc-1` | Never edit `../Limb` files |
+| [`Plim`](https://github.com/bVidDa/Plim) | **`Pimp-PLIM`** (`v0.5.2`) | `eid-v1`/`fid-v1`/`peid-v1`/`pfid-v1` codecs, `.xd` parser & `loop` compiler, `XdSession`, `FastBlindPlan` / `loop_fuse`, `PID/PEID/FID/PFID -> LID` compiler, `pimp-cli` / `pimp-rpc-1`, `python/pimp/oracle.py`, `lean/Pimp/` | Do not duplicate Blind TIPL solvers or Limb BLC reducers inside `Plim` |
+| [`Blind`](https://github.com/bVidDa/Blind) | **`Blind-TIPL`** (`v3.0.2`) | Bijective counter machines (`PID`), `RegionIr`, `PhaseAtlas`, `Pool::evaluate`, `first_zero_until`, `prove_never_region_certificate`, Lean 4 region exporter | Never edit `../Blind` files |
+| [`Limb`](https://github.com/bVidDa/Limb) | **`Limb-TILC`** (`v1.0.2`) | Bijective pure-$\beta$ $\lambda$-calculus (`LID`), `limb-codec`, `limb-eval`, `limb-arith`, `limb-prove` (`TreeProver`, `BlcVerify.lean`, `golf_tree`, `Links.lean`), `limb-rpc-1` | Never edit `../Limb` files |
 
 ---
 
@@ -34,7 +34,7 @@ Do **not** modify sibling repositories during `Plim` tasks. Route changes to the
 
 - **Default local development:** Root `Cargo.toml` uses relative sibling path dependencies (`path = "../Blind/crates/..."` for `4` Blind crates and `path = "../Limb/crates/..."` for `4` Limb crates).
 - **Switching between local paths and pinned GitHub tags:**
-  - `.\scripts\switch_deps.ps1 -Mode github -BlindTag v3.0.0 -LimbTag v1.0.0` rewrites only the `8` `blind-*`/`limb-*` entries in `[workspace.dependencies]` to pinned GitHub tags.
+  - `.\scripts\switch_deps.ps1 -Mode github -BlindTag v3.0.2 -LimbTag v1.0.2` rewrites only the `8` `blind-*`/`limb-*` entries in `[workspace.dependencies]` to pinned GitHub tags.
   - `.\scripts\switch_deps.ps1 -Mode local` restores relative sibling paths.
   - When `Cargo.toml` points to GitHub, copy `.cargo/config.toml.example` to `.cargo/config.toml` (gitignored) to apply `[patch."https://github.com/bVidDa/{Blind,Limb}"]` against local sibling checkouts without editing `Cargo.toml`. Never commit `.cargo/config.toml`.
 

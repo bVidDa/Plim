@@ -5,6 +5,15 @@ The four canonical bijections (`eid-v1`, `fid-v1`, `peid-v1`, `pfid-v1`) have re
 
 ---
 
+## [0.5.2] - 2026-12-17
+
+### Changed
+- Updated default `-Mode github` tags in `scripts/switch_deps.ps1` to `-BlindTag v3.0.2` and `-LimbTag v1.0.2`.
+- Aligned all version references across `README.md`, `AGENTS.md`, `docs/`, and `scripts/verify_all.ps1` to `Pimp-PLIM v0.5.2`, `Blind-TIPL v3.0.2`, and `Limb-TILC v1.0.2`.
+- Refreshed `Cargo.lock` against **`Blind-TIPL v3.0.2`** and **`Limb-TILC v1.0.2`**.
+
+---
+
 ## [0.5.1] - 2026-12-16
 
 ### Fixed

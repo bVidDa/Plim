@@ -1,4 +1,4 @@
-//! Command-line interface for Pimp-PLIM (`v0.5.1`).
+//! Command-line interface for Pimp-PLIM (`v0.5.2`).
 
 mod cmd_prove;
 mod cmd_rpc;

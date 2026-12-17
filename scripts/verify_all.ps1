@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Runs the complete Pimp-PLIM v0.5.1 verification gate (7 stages).
+  Runs the complete Pimp-PLIM v0.5.2 verification gate (7 stages).
 .DESCRIPTION
   Windows PowerShell 5.1 compatible end-to-end verification script:
     1. Zero-float audit (`f32`/`f64` count == 0 across `crates/` and `python/`)
@@ -50,7 +50,7 @@ try {
     $env:RUSTC_WRAPPER = ""
 
     Write-Host "======================================================================"
-    Write-Host " Pimp-PLIM v0.5.1 Full Verification Gate"
+    Write-Host " Pimp-PLIM v0.5.2 Full Verification Gate"
     Write-Host " Repo: $RepoRoot"
     Write-Host "======================================================================"
     Write-Host ""

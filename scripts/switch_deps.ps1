@@ -9,11 +9,11 @@
 .PARAMETER Mode
   Target dependency mode: "local" (default) or "github".
 .PARAMETER BlindTag
-  Git tag to pin for https://github.com/bVidDa/Blind when -Mode github (default: "v3.0.0").
+  Git tag to pin for https://github.com/bVidDa/Blind when -Mode github (default: "v3.0.2").
 .PARAMETER LimbTag
-  Git tag to pin for https://github.com/bVidDa/Limb when -Mode github (default: "v1.0.0").
+  Git tag to pin for https://github.com/bVidDa/Limb when -Mode github (default: "v1.0.2").
 .EXAMPLE
-  .\scripts\switch_deps.ps1 -Mode github -BlindTag v3.0.0 -LimbTag v1.0.0
+  .\scripts\switch_deps.ps1 -Mode github -BlindTag v3.0.2 -LimbTag v1.0.2
 .EXAMPLE
   .\scripts\switch_deps.ps1 -Mode local
 #>
@@ -23,9 +23,9 @@ param(
     [ValidateSet("local", "github")]
     [string]$Mode = "local",
 
-    [string]$BlindTag = "v3.0.0",
+    [string]$BlindTag = "v3.0.2",
 
-    [string]$LimbTag = "v1.0.0"
+    [string]$LimbTag = "v1.0.2"
 )
 
 Set-StrictMode -Version Latest

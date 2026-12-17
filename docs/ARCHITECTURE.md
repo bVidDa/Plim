@@ -1,4 +1,4 @@
-# Architecture Reference (`Pimp-PLIM v0.5.1`)
+# Architecture Reference (`Pimp-PLIM v0.5.2`)
 
 **Pimp-PLIM** (repository [`Plim`](https://github.com/bVidDa/Plim)) is organized as a strict 4-crate Rust workspace (`39` `.rs` files, all `< 500` LOC, max `489` LOC, `0` floats across `41` Rust/Python files) paired with an independent Python oracle (`python/pimp/oracle.py`) and a `9`-module Lean `4.37.0` proof suite (`lean/Pimp/`).
 
@@ -89,11 +89,11 @@
 
 | Upstream Engine | Integrated Primitives | Used By |
 |---|---|---|
-| **Limb-TILC** (`v0.9.0` API / `v1.0.0`) | `limb_prove::tree::TreeProver` (lazily warm inside `EvalSession`, `BlcVerify.lean` `14` tags, `BIx`, `BT2`, `EagerSmartDemand`) | `EvalSession::prove_expr_if_open`, `prove_bridge::prove_{eid,lid}`, `pimp prove`, RPC `prove` |
+| **Limb-TILC** (`v0.9.0` API / `v1.0.2`) | `limb_prove::tree::TreeProver` (lazily warm inside `EvalSession`, `BlcVerify.lean` `14` tags, `BIx`, `BT2`, `EagerSmartDemand`) | `EvalSession::prove_expr_if_open`, `prove_bridge::prove_{eid,lid}`, `pimp prove`, RPC `prove` |
 | **Limb-TILC** | `limb_codec::{encode, format_blc, dag_to_nodes}` | Single-pass `PID/FID -> LID` compiler (`pimp-codec`), Stage 1 DAG unfolding (`limb_bridge.rs`) |
 | **Limb-TILC** | `limb_prove::golf_tree` + `GolfResult::link_steps()` + `Links.lean` | Pure-$\beta$ `--golf` compression on `pid-to-lid`, `peid-to-lid`, RPC `compile_pid` |
 | **Limb-TILC** | `limb_eval::Engine` (`normalize`, `normalize_tree`, `symbolic_tree`, `limb-arith` affine shortcuts) | `EvalSession::eval_lid`, `symbolic-lid`, Stage 1 partial eval |
-| **Blind-TIPL** (`v3.0.0`) | `blind_core::Pool::evaluate` (`PhaseAtlas`, cycle/fixed-point & recurrence acceleration) | `eval_fast_plan`, `BorrowedBlindRuntime` Rules A / B1 / B2 / B3 |
+| **Blind-TIPL** (`v3.0.2`) | `blind_core::Pool::evaluate` (`PhaseAtlas`, cycle/fixed-point & recurrence acceleration) | `eval_fast_plan`, `BorrowedBlindRuntime` Rules A / B1 / B2 / B3 |
 | **Blind-TIPL** | `blind_core::Pool::first_zero_until` (`StopResult::{Found, Never, UpTo}`) | Rule B4, `StepSpec::Unbounded`, `prove_bridge::prove_blind_stop` |
 | **Blind-TIPL** | `prove_never_region_certificate` / Lean 4 region theorem export (`19` `ProofAxiom` variants) | `pimp prove pid`, RPC `prove(pid)` |
 | **Blind-TIPL** | `blind_ir::{lower_tree, prune_cone_dead_ops, RegionIr}`, `blind_codec` | `.xd` `program` compiler, `blind_fuse.rs`, `loop_fuse.rs`, `compile-pid` |
@@ -102,7 +102,7 @@
 
 ## 4. Ecosystem Responsibility Boundaries
 
-| Concern | `Blind-TIPL` (`v3.0.1`) | `Limb-TILC` (`v1.0.1`) | `Pimp-PLIM` (`v0.5.1`) |
+| Concern | `Blind-TIPL` (`v3.0.2`) | `Limb-TILC` (`v1.0.2`) | `Pimp-PLIM` (`v0.5.2`) |
 |---|---|---|---|
 | **Repository** | `github.com/bVidDa/Blind` | `github.com/bVidDa/Limb` | `github.com/bVidDa/Plim` |
 | **Canonical IDs** | `PID` (TIPL counter machines) | `LID` (pure-$\beta$ BLC $\lambda$-terms) | `EID`, `FID`, `PEID`, `PFID` (frozen `v0.1.0`) |
