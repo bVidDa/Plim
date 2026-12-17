@@ -20,6 +20,7 @@ num-bigint = "0.4"
 num-integer = "0.1"
 num-traits = "0.2"
 rayon = "1"
+rustc-hash = "2.1"
 pimp-codec = { path = "crates/pimp-codec" }
 pimp-eval = { path = "crates/pimp-eval" }
 pimp-xd = { path = "crates/pimp-xd" }
