@@ -5,10 +5,10 @@
 
 use crate::dag::{DagEngine, DagId, DagStatus};
 use crate::eval::{EvalBudget, EvalStatus};
-use crate::limb_bridge::{eval_closed_symbolic_with_engine, has_beta_redex};
+use crate::limb_bridge::{eval_closed_symbol_with_engine, has_beta_redex};
 use crate::sym_nat::SymNat;
 use limb_codec::{Limits, Rank, ResultRow, Status};
-use limb_eval::grammar::Budget as GrammarBudget;
+use limb_eval::grammar::{Budget as GrammarBudget, Symbol};
 use limb_eval::Engine as LimbEngine;
 use limb_prove::demand_pos::prove_normal_demand_nodes;
 use limb_prove::tree::{TreeProof, TreeProveOpts, TreeProver};
@@ -25,23 +25,26 @@ pub struct SessionEvalResult {
     pub is_cycle: bool,
     pub expr: Option<Expr>,
     pub sym_nat: Option<SymNat>,
+    pub symbol: Option<Symbol>,
     pub steps: usize,
 }
 
 impl SessionEvalResult {
     #[inline]
     fn limit(status: EvalStatus, steps: usize) -> Self {
-        Self { status, is_cycle: false, expr: None, sym_nat: None, steps }
+        Self { status, is_cycle: false, expr: None, sym_nat: None, symbol: None, steps }
     }
-
     #[inline]
     fn cycle(steps: usize) -> Self {
-        Self { status: EvalStatus::Cycle, is_cycle: true, expr: None, sym_nat: None, steps }
+        Self { status: EvalStatus::Cycle, is_cycle: true, expr: None, sym_nat: None, symbol: None, steps }
     }
-
     #[inline]
     fn normal(expr: Option<Expr>, sym_nat: Option<SymNat>, steps: usize) -> Self {
-        Self { status: EvalStatus::NormalForm, is_cycle: false, expr, sym_nat, steps }
+        Self { status: EvalStatus::NormalForm, is_cycle: false, expr, sym_nat, symbol: None, steps }
+    }
+    #[inline]
+    fn symbolic(sym_nat: Option<SymNat>, symbol: Option<Symbol>, steps: usize) -> Self {
+        Self { status: EvalStatus::NormalForm, is_cycle: false, expr: None, sym_nat, symbol, steps }
     }
 }
 
@@ -69,6 +72,11 @@ pub(crate) fn dag_max_work(budget: EvalBudget) -> usize {
 #[inline]
 pub(crate) fn has_nat(expr: &Expr) -> bool {
     expr.nodes.iter().any(|n| matches!(n.kind, NodeKind::Nat(_)))
+}
+
+#[inline]
+fn nats_fit_symbolic(expr: &Expr) -> bool {
+    expr.nodes.iter().all(|n| !matches!(&n.kind, NodeKind::Nat(c) if c.bits() > 4096))
 }
 
 #[inline]
@@ -145,34 +153,13 @@ impl EvalSession {
     /// Create a reusable [`EvalSession`] pre-sized for `budget`.
     #[must_use]
     pub fn new(budget: EvalBudget) -> Self {
-        Self {
-            limb: LimbEngine::default(),
-            dag: DagEngine::new(dag_max_work(budget), budget.max_nat_expand),
-            prover: None,
-            tree_buf: Vec::new(),
-            out_buf: Vec::new(),
-        }
+        Self { limb: LimbEngine::default(), dag: DagEngine::new(dag_max_work(budget), budget.max_nat_expand), prover: None, tree_buf: Vec::new(), out_buf: Vec::new() }
     }
-
-    /// Borrow the underlying reusable `Limb` engine.
-    pub fn limb_mut(&mut self) -> &mut LimbEngine {
-        &mut self.limb
-    }
-
-    /// Borrow the underlying reusable Pimp `DagEngine`.
-    pub fn dag_mut(&mut self) -> &mut DagEngine {
-        &mut self.dag
-    }
-
-    /// Borrow the lazily initialized warm `Limb` [`TreeProver`].
-    pub fn prover_mut(&mut self) -> &mut TreeProver {
-        self.prover.get_or_insert_with(TreeProver::new)
-    }
-
+    pub fn limb_mut(&mut self) -> &mut LimbEngine { &mut self.limb }
+    pub fn dag_mut(&mut self) -> &mut DagEngine { &mut self.dag }
+    pub fn prover_mut(&mut self) -> &mut TreeProver { self.prover.get_or_insert_with(TreeProver::new) }
     /// Normalize a `Limb` `LID` (`Rank`) directly at 100% native `Limb` speed (`limb-arith` + `Machine`).
-    pub fn eval_lid(&mut self, rank: &Rank, limits: Limits) -> Option<ResultRow> {
-        self.limb.normalize(rank, limits)
-    }
+    pub fn eval_lid(&mut self, rank: &Rank, limits: Limits) -> Option<ResultRow> { self.limb.normalize(rank, limits) }
 
     /// Evaluate `expr` at binder depth `context`, routing `Nat`-free terms through `Limb`
     /// and `Nat`-bearing terms through `DagEngine`, with automatic DAG and symbolic escalation.
@@ -246,32 +233,39 @@ impl EvalSession {
         self.dag.set_limits(max_work, budget.max_nat_expand);
         let res = self.dag.normalize_expr(expr, context);
         match res.status {
-            DagStatus::Normal => (
-                SessionEvalResult::normal(res.expr, res.sym_nat, usize::try_from(res.steps).unwrap_or(usize::MAX)),
-                Some(res.root),
-            ),
+            DagStatus::Normal => {
+                let steps = usize::try_from(res.steps).unwrap_or(usize::MAX);
+                if res.expr.is_none() && res.sym_nat.is_none() && context == 0 {
+                    let (sym_work, sym_bits) = (max_work.min(16_384), budget.max_pow_bits);
+                    if let Some((sym, work)) = self.try_symbolic_closed(expr, expr_has_nat, sym_work, sym_bits) {
+                        let sn = sym.is_church().then(|| sym.count().value(sym_bits).map(SymNat::from_biguint)).flatten();
+                        return (SessionEvalResult::symbolic(sn, Some(sym), work), Some(res.root));
+                    }
+                }
+                (SessionEvalResult::normal(res.expr, res.sym_nat, steps), Some(res.root))
+            }
             DagStatus::Cycle => (SessionEvalResult::cycle(fallback_steps), None),
             DagStatus::WorkLimit | DagStatus::ExpandLimit => {
                 if context == 0 {
                     let (sym_work, sym_bits) = (max_work.min(16_384), budget.max_pow_bits);
-                    if !expr_has_nat {
-                        let gb = GrammarBudget { work: sym_work, bits: sym_bits };
-                        if let Some((sym, work)) = self.limb.symbolic_tree(&self.tree_buf, gb) {
-                            let sn = sym.is_church().then(|| sym.count().value(sym_bits).map(SymNat::from_biguint)).flatten();
-                            return (SessionEvalResult::normal(None, sn, work), None);
-                        }
-                    } else if res.status == DagStatus::WorkLimit {
-                        if let Ok(Some(sym)) =
-                            eval_closed_symbolic_with_engine(&mut self.limb, expr, sym_work, sym_bits)
-                        {
-                            let sn = sym.is_church.then(|| sym.value_exact.map(SymNat::from_biguint)).flatten();
-                            return (SessionEvalResult::normal(None, sn, sym.work), None);
-                        }
+                    if let Some((sym, work)) = self.try_symbolic_closed(expr, expr_has_nat, sym_work, sym_bits) {
+                        let sn = sym.is_church().then(|| sym.count().value(sym_bits).map(SymNat::from_biguint)).flatten();
+                        return (SessionEvalResult::symbolic(sn, Some(sym), work), None);
                     }
                 }
                 let status = if res.status == DagStatus::ExpandLimit { EvalStatus::ExpandLimit } else { fallback_status };
                 (SessionEvalResult::limit(status, fallback_steps), None)
             }
+        }
+    }
+
+    fn try_symbolic_closed(&mut self, expr: &Expr, expr_has_nat: bool, sym_work: usize, sym_bits: u64) -> Option<(Symbol, usize)> {
+        if !expr_has_nat {
+            self.limb.symbolic_tree(&self.tree_buf, GrammarBudget { work: sym_work, bits: sym_bits })
+        } else if nats_fit_symbolic(expr) {
+            eval_closed_symbol_with_engine(&mut self.limb, expr, sym_work, sym_bits).ok().flatten()
+        } else {
+            None
         }
     }
 
@@ -338,23 +332,17 @@ impl EvalSession {
         let prover = self.prover.get_or_insert_with(TreeProver::new);
         match prover.prove(&self.tree_buf, &opts) {
             TreeProof::Divergent { .. } => SessionEvalResult {
-                status: EvalStatus::NonTerminating,
-                is_cycle: res.is_cycle,
-                expr: None,
-                sym_nat: None,
-                steps: res.steps,
+                status: EvalStatus::NonTerminating, is_cycle: res.is_cycle,
+                expr: None, sym_nat: None, symbol: None, steps: res.steps,
             },
             TreeProof::Normal { steps, nf_tree, .. } => SessionEvalResult::normal(
-                Some(limb_nodes_to_pimp(&nf_tree)),
-                None,
-                usize::try_from(steps).unwrap_or(usize::MAX),
+                Some(limb_nodes_to_pimp(&nf_tree)), None, usize::try_from(steps).unwrap_or(usize::MAX),
             ),
             TreeProof::NormalSymbolic { symbol, work } => {
-                let sn = symbol
-                    .is_church()
+                let sn = symbol.is_church()
                     .then(|| symbol.count().value(opts.grammar_bits).map(SymNat::from_biguint))
                     .flatten();
-                SessionEvalResult::normal(None, sn, work)
+                SessionEvalResult::symbolic(sn, Some(symbol), work)
             }
             TreeProof::NormalCompact { work, .. } => SessionEvalResult::normal(None, None, work),
             TreeProof::Unknown => {
@@ -397,24 +385,14 @@ mod tests {
         let budget = EvalBudget::default();
 
         // Direct Limb LID evaluation (100% Limb path).
-        let row = session
-            .eval_lid(
-                &Rank::from(441u64),
-                Limits {
-                    context: 0,
-                    steps: 1_000,
-                    nodes: 1_024,
-                },
-            )
-            .unwrap();
-        assert_eq!(row.status, Status::Cycle);
+        let lim = Limits { context: 0, steps: 1_000, nodes: 1_024 };
+        assert_eq!(session.eval_lid(&Rank::from(441u64), lim).unwrap().status, Status::Cycle);
 
         // O(1) eid % 3 == 2 fast lane (small u64 and huge BigUint).
         let r2 = session.eval_eid_fast(&BigUint::from(2u32), 0, budget).unwrap();
         assert_eq!((r2.status, r2.is_cycle, r2.sym_nat, r2.steps), (EvalStatus::NormalForm, false, Some(SymNat::zero()), 0));
         let huge = BigUint::from(10u32).pow(40);
-        let huge_eid = &huge * 3u32 + 2u32;
-        let rh = session.eval_eid_fast(&huge_eid, 0, budget).unwrap();
+        let rh = session.eval_eid_fast(&(&huge * 3u32 + 2u32), 0, budget).unwrap();
         assert_eq!((rh.status, rh.sym_nat, rh.steps), (EvalStatus::NormalForm, Some(SymNat::from_biguint(huge)), 0));
 
         // Pure lambda beta reduction via Limb (EID 1 = (λv0. v0) (λv0. v0) -> EID 0).
@@ -427,11 +405,9 @@ mod tests {
             nodes: vec![
                 Node { k: 0, kind: NodeKind::App { right: 4 } },
                 Node { k: 1, kind: NodeKind::App { right: 3 } },
-                Node { k: 0, kind: NodeKind::Var(0) },
-                Node { k: 0, kind: NodeKind::Var(0) },
+                Node { k: 0, kind: NodeKind::Var(0) }, Node { k: 0, kind: NodeKind::Var(0) },
                 Node { k: 1, kind: NodeKind::App { right: 6 } },
-                Node { k: 0, kind: NodeKind::Var(0) },
-                Node { k: 0, kind: NodeKind::Var(0) },
+                Node { k: 0, kind: NodeKind::Var(0) }, Node { k: 0, kind: NodeKind::Var(0) },
             ],
         };
         let r_om = session.eval_expr_fast(&omega, 0, budget);
@@ -450,24 +426,20 @@ mod tests {
         let tower_expr = limb_nodes_to_pimp(&limb_nodes);
         let r_tower = session.eval_expr_fast(&tower_expr, 0, EvalBudget { max_steps: 256, max_nodes: 256, ..budget });
         assert_eq!((r_tower.status, r_tower.is_cycle), (EvalStatus::NormalForm, false));
+        assert_eq!(r_tower.symbol.as_ref().map(Symbol::label).as_deref(), Some("N(2^(2^50331648))"));
     }
 
     #[test]
     fn pure_church_readable_matches_dag_readout_exhaustively() {
-        let mut session = EvalSession::default();
-        let budget = EvalBudget::default();
+        let (mut session, budget) = (EvalSession::default(), EvalBudget::default());
         for ctx in [0u64, 1u64] {
             for n in 0u64..1_000 {
                 let expr = decode_eid_u64_fast(n, ctx).unwrap();
-                if has_nat(&expr) {
-                    continue;
-                }
+                if has_nat(&expr) { continue; }
                 let res = session.eval_expr_fast(&expr, ctx, budget);
                 if res.status == EvalStatus::NormalForm {
                     if let Some(nf) = res.expr.as_ref() {
-                        let fast = is_pure_church_readable(nf, ctx);
-                        let exact = session.eval_expr_as_sym_nat(nf, ctx, budget).is_some();
-                        assert_eq!(fast, exact, "mismatch at ctx={ctx}, eid={n}");
+                        assert_eq!(is_pure_church_readable(nf, ctx), session.eval_expr_as_sym_nat(nf, ctx, budget).is_some(), "mismatch at ctx={ctx}, eid={n}");
                     }
                 }
             }

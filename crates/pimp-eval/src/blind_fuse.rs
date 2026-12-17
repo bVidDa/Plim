@@ -6,7 +6,7 @@ use crate::eval::EvalStatus;
 use blind_bigint::Nat;
 use blind_codec::{encode, CodecError, Limits, Node as BNode, Row};
 use blind_core::{Pool, StopResult};
-use blind_ir::{lower_tree, prune_cone_dead_ops, CompactOp, RegionIr, RegionItem, MAX_PRUNE_VARS};
+use blind_ir::{lower_tree, RegionIr, RegionItem};
 use num_bigint::BigUint;
 use num_traits::{One, ToPrimitive, Zero};
 use pimp_codec::{Expr, Func};
@@ -28,7 +28,7 @@ pub enum FastBlindPlan {
     Fused { ir: Arc<RegionIr>, nodes: Vec<BNode>, params: Vec<Option<usize>>, consts: Vec<(usize, Nat)>, steps: StepSpec, stop_var: Option<usize>, outputs: Vec<usize> },
 }
 
-fn map_row(s: &[u32], g: &[u32], t: &[u32], f: &dyn Fn(u32) -> u32) -> Row {
+pub(crate) fn map_row(s: &[u32], g: &[u32], t: &[u32], f: &dyn Fn(u32) -> u32) -> Row {
     Row::new(s.iter().map(|&v| f(v)).collect::<Vec<_>>(), g.iter().map(|&v| f(v)).collect::<Vec<_>>(), t.iter().map(|&v| f(v)).collect::<Vec<_>>())
 }
 
@@ -107,7 +107,7 @@ pub(crate) fn row_vars(r: &Row) -> impl Iterator<Item = u32> + '_ { r.sources.it
 pub(crate) fn mentions_var(nodes: &[BNode], v: u32) -> bool {
     nodes.iter().any(|n| match n { BNode::Ordinary(r) => row_vars(r).any(|x| x == v), BNode::Call { header, body } => row_vars(header).any(|x| x == v) || mentions_var(body, v) })
 }
-fn map_nodes(nodes: &[BNode], f: &dyn Fn(u32) -> u32) -> Vec<BNode> {
+pub(crate) fn map_nodes(nodes: &[BNode], f: &dyn Fn(u32) -> u32) -> Vec<BNode> {
     nodes.iter().map(|n| match n {
         BNode::Ordinary(r) => BNode::Ordinary(map_row(&r.sources, &r.guards, &r.targets, f)),
         BNode::Call { header: r, body } => BNode::Call { header: map_row(&r.sources, &r.guards, &r.targets, f), body: map_nodes(body, f) },
@@ -152,25 +152,11 @@ fn coalesce_moves(nodes: &mut Vec<BNode>, outputs: &mut [u32], init_vars: &HashS
         for o in outputs.iter_mut() { if *o == b { *o = a; } }
     }
 }
-fn cone_prune_flat(nodes: &mut Vec<BNode>) -> bool {
-    if nodes.is_empty() || !nodes.iter().all(|n| matches!(n, BNode::Ordinary(_))) { return false; }
-    let (mut orig, mut map, mut ops) = (Vec::new(), HashMap::new(), Vec::with_capacity(nodes.len()));
-    for n in nodes.iter() {
-        let BNode::Ordinary(r) = n else { unreachable!() };
-        let mut reg = |v: u32| *map.entry(v).or_insert_with(|| { let id = orig.len() as u32; orig.push(v); id });
-        ops.push(CompactOp::from_slices(&r.sources.iter().map(|&v| reg(v)).collect::<Vec<_>>(), &r.guards.iter().map(|&v| reg(v)).collect::<Vec<_>>(), &r.targets.iter().map(|&v| reg(v)).collect::<Vec<_>>()));
-    }
-    if orig.len() > MAX_PRUNE_VARS { return false; }
-    let rep = prune_cone_dead_ops(&ops, orig.len());
-    if !rep.complete || rep.dead_op_indices.is_empty() { return false; }
-    *nodes = rep.ops.iter().map(|op| BNode::Ordinary(map_row(op.src_slice(), op.guard_slice(), op.target_slice(), &|v| orig[v as usize]))).collect();
-    true
-}
 /// Run the 3-pass TIPL optimizer (liveness, single-use move coalescing, flat L0 cone pruning).
 pub fn optimize_fused_nodes(nodes: &mut Vec<BNode>, outputs: &mut [u32], init_vars: &HashSet<u32>) {
     *nodes = live_rows(nodes, &outputs.iter().copied().collect()).0;
     coalesce_moves(nodes, outputs, init_vars);
-    if cone_prune_flat(nodes) { *nodes = live_rows(nodes, &outputs.iter().copied().collect()).0; }
+    if crate::loop_compact::cone_prune_flat(nodes) { *nodes = live_rows(nodes, &outputs.iter().copied().collect()).0; }
 }
 
 // --- Pure-symbolic BTerm normalization & first-order pattern recognition ---
@@ -381,7 +367,7 @@ fn compile_dag_to_plan(dag: &Dag, root_outs: &[DagId], irs: &[Arc<RegionIr>]) ->
     }
     let mut out_regs: Vec<u32> = root_outs.iter().map(|&o| ec.take(o)).collect();
     optimize_fused_nodes(&mut ec.em, &mut out_regs, &init_params.iter().map(|&(r, _)| r).chain(ec.ic.iter().map(|&(r, _)| r)).collect());
-    for &o in &out_regs { if !mentions_var(&ec.em, o) { ec.em.push(BNode::Ordinary(Row::new(vec![o, ec.nr], vec![], vec![]))); ec.nr += 1; } }
+    crate::loop_compact::pin_unmentioned_regs(&mut ec.em, &out_regs, &mut ec.nr);
     let (nodes, var_map) = canonicalize_nodes(&ec.em);
     let ir = lower_tree(&nodes).ok()?;
     let (mut params, mut consts) = (vec![None; ir.width], Vec::new());
@@ -389,11 +375,9 @@ fn compile_dag_to_plan(dag: &Dag, root_outs: &[DagId], irs: &[Arc<RegionIr>]) ->
     for (r, val) in ec.ic { if let Some(&cr) = var_map.get(&r) { consts.push((cr as usize, val)); } }
     Some(FastBlindPlan::Fused { ir, nodes, params, consts, steps: StepSpec::One, stop_var: None, outputs: out_regs.iter().map(|r| var_map.get(r).map(|&c| c as usize)).collect::<Option<_>>()? })
 }
-
 /// Recognize and fuse a first-order bridged [`Expr`] (`arity` formal parameters) into a [`FastBlindPlan`].
 #[must_use]
 pub fn try_fuse_expr_to_plan(expr: &Expr, num_pids: usize, arity: u64, pid_irs: &[Arc<RegionIr>]) -> Option<FastBlindPlan> { try_fuse_func_to_plan(&Func { arity, assigns: Vec::new(), returns: vec![expr.clone()] }, num_pids, pid_irs) }
-
 /// Recognize and fuse a first-order bridged [`Func`] (preserving shared multi-output `assigns`) into a [`FastBlindPlan`].
 #[must_use]
 pub fn try_fuse_func_to_plan(func: &Func, num_pids: usize, pid_irs: &[Arc<RegionIr>]) -> Option<FastBlindPlan> {
@@ -440,47 +424,42 @@ mod tests {
              lower_tree(&[ord(&[0], &[], &[1, 2])]).unwrap(), lower_tree(&[ord(&[0], &[], &[1]), ord(&[2], &[], &[0, 1]), ord(&[1], &[], &[2])]).unwrap()]
     }
     #[test] fn poly_twice_and_pid_roundtrip() {
-        let (irs, mut pool, mut stats) = (irs_std(), Pool::new(PoolConfig::default()), BlindStats::default());
+        let (irs, mut pool, mut stats, mut s2) = (irs_std(), Pool::new(PoolConfig::default()), BlindStats::default(), BlindStats::default());
         let plan = try_fuse_expr_to_plan(&open(add_t(0, mul_t(1, BTerm::Var(1), BTerm::Var(1)), BTerm::Var(0)), 5, 2), 5, 2, &irs).unwrap();
         assert_eq!((eval_fast_plan(&plan, &[big(7), big(5)], &mut pool, &mut stats).unwrap(), stats.blind_calls), (vec![big(54)], 1));
         let FastBlindPlan::Fused { ir, .. } = &plan else { panic!("expected Fused") };
         assert_eq!(lower_tree(&decode(&Nat::from_biguint(compile_plan_to_pid(&plan).unwrap()), &Limits::default(), None).unwrap()).unwrap().ir_hash, ir.ir_hash);
         let twice = BTerm::lam(BTerm::lam(BTerm::app(BTerm::Var(1), BTerm::app(BTerm::Var(1), BTerm::Var(0)))));
         let tplan = try_fuse_expr_to_plan(&open(BTerm::app(BTerm::app(twice, BTerm::lam(add_t(0, BTerm::Var(0), nat(1)))), nat(40)), 5, 0), 5, 0, &irs).unwrap();
-        let mut s2 = BlindStats::default();
         assert_eq!((eval_fast_plan(&tplan, &[], &mut pool, &mut s2).unwrap(), s2.blind_calls), (vec![big(42)], 1));
     }
     #[test] fn quot_rem_plus_one_and_dead_output_pruning() {
-        let (irs, mut pool, mut stats) = (irs_std(), Pool::new(PoolConfig::default()), BlindStats::default());
+        let (irs, mut pool, mut stats, mut s2) = (irs_std(), Pool::new(PoolConfig::default()), BlindStats::default(), BlindStats::default());
         let func = Func { arity: 2, assigns: vec![open(divmod_raw(2, BTerm::Var(1), BTerm::Var(0)), 5, 2), open(BTerm::app(BTerm::Var(0), proj(12, 11)), 5, 3), open(BTerm::app(BTerm::Var(1), proj(12, 1)), 5, 4), open(add_t(0, BTerm::Var(1), nat(1)), 5, 5)], returns: vec![open(BTerm::Var(0), 5, 6), open(BTerm::Var(1), 5, 6)] };
         let plan = try_fuse_func_to_plan(&func, 5, &irs).unwrap();
         assert!(matches!(&plan, FastBlindPlan::Fused { nodes, .. } if nodes.iter().filter(|n| matches!(n, BNode::Call { .. })).count() == 1));
         assert_eq!((eval_fast_plan(&plan, &[big(43), big(5)], &mut pool, &mut stats).unwrap(), stats.blind_calls), (vec![big(9), big(3)], 1));
         let rem_plan = try_fuse_expr_to_plan(&open(BTerm::app(divmod_raw(2, nat(100), nat(7)), proj(12, 1)), 5, 0), 5, 0, &irs).unwrap();
         assert!(matches!(&rem_plan, FastBlindPlan::Fused { ir, .. } if ir.width < irs[2].width));
-        let mut s2 = BlindStats::default();
         assert_eq!((eval_fast_plan(&rem_plan, &[], &mut pool, &mut s2).unwrap(), s2.blind_calls), (vec![big(2)], 1));
         let dup_plan = try_fuse_expr_to_plan(&open(BTerm::app(cpid(3, vec![nat(7), nat(0), nat(0)]), proj(3, 2)), 5, 0), 5, 0, &irs).unwrap();
         assert!(matches!(&dup_plan, FastBlindPlan::Fused { ir, .. } if ir.width == 2));
         assert_eq!(eval_fast_plan(&dup_plan, &[], &mut pool, &mut s2).unwrap(), vec![big(7)]);
     }
     #[test] fn fib_stepper_single_pid_nested_and_zero_shortcut() {
-        let (irs, mut pool, mut stats) = (irs_std(), Pool::new(PoolConfig::default()), BlindStats::default());
+        let (irs, mut pool, mut stats, mut s2, mut s3) = (irs_std(), Pool::new(PoolConfig::default()), BlindStats::default(), BlindStats::default(), BlindStats::default());
         let (stepper, tup) = (BTerm::lam(BTerm::app(BTerm::Var(0), BTerm::Pid(4))), BTerm::lam(BTerm::app(BTerm::app(BTerm::app(BTerm::Var(0), nat(0)), nat(0)), nat(1))));
         let loop10 = BTerm::app(BTerm::app(nat(10), stepper.clone()), tup.clone());
         let plan = try_fuse_expr_to_plan(&open(loop10.clone(), 5, 0), 5, 0, &irs).unwrap();
         assert!(matches!(plan, FastBlindPlan::SinglePid { steps: StepSpec::Literal(ref n), .. } if *n == big(10)));
         assert_eq!((eval_fast_plan(&plan, &[], &mut pool, &mut stats).unwrap(), stats.blind_calls, stats.blind_tn_calls), (vec![big(55), big(0), big(89)], 1, 1));
-        let mut s2 = BlindStats::default();
         let nplan = try_fuse_expr_to_plan(&open(add_t(0, BTerm::app(loop10, proj(3, 0)), nat(1)), 5, 0), 5, 0, &irs).unwrap();
         assert_eq!((eval_fast_plan(&nplan, &[], &mut pool, &mut s2).unwrap(), s2.blind_calls), (vec![big(56)], 1));
         let dplan = try_fuse_expr_to_plan(&open(BTerm::app(BTerm::app(BTerm::Var(0), stepper.clone()), tup), 5, 1), 5, 1, &irs).unwrap();
         assert!(matches!(dplan, FastBlindPlan::SinglePid { steps: StepSpec::Param(0), .. }));
-        assert_eq!(eval_fast_plan(&dplan, &[big(0)], &mut pool, &mut s2).unwrap(), vec![big(0), big(0), big(1)]);
-        assert_eq!(eval_fast_plan(&dplan, &[big(10)], &mut pool, &mut s2).unwrap(), vec![big(55), big(0), big(89)]);
+        assert_eq!((eval_fast_plan(&dplan, &[big(0)], &mut pool, &mut s2).unwrap(), eval_fast_plan(&dplan, &[big(10)], &mut pool, &mut s2).unwrap()), (vec![big(0), big(0), big(1)], vec![big(55), big(0), big(89)]));
         let ztup = BTerm::lam(BTerm::app(BTerm::app(BTerm::app(BTerm::Var(0), nat(0)), nat(0)), nat(0)));
         let zplan = try_fuse_expr_to_plan(&open(BTerm::app(BTerm::app(nat(1_000_000), stepper), ztup), 5, 0), 5, 0, &irs).unwrap();
-        let mut s3 = BlindStats::default();
         assert_eq!((eval_fast_plan(&zplan, &[], &mut pool, &mut s3).unwrap(), s3.zero_shortcuts, s3.blind_calls), (vec![big(0), big(0), big(0)], 1, 0));
     }
 }
