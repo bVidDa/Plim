@@ -6,7 +6,7 @@
 
 use num_bigint::BigUint;
 use num_traits::ToPrimitive;
-use pimp_codec::{decode_eid_u64_fast, encode_eid, Expr, Node, NodeKind};
+use pimp_codec::{decode_eid_u64_fast, encode_eid, Expr, Node, NodeKind, GAMMA};
 use std::sync::OnceLock;
 
 const BUCKETS: usize = 216;
@@ -27,7 +27,7 @@ pub enum AffineOutcome {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum RuleAction {
+pub(crate) enum RuleAction {
     ConstNormal { nf_eid: u64, steps: usize, church_readable: bool },
     SelfNormal { church_readable: bool },
     Redirect0 { steps: usize },
@@ -36,7 +36,7 @@ enum RuleAction {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct AffineRule { a: u64, b: u64, action: RuleAction }
+pub(crate) struct AffineRule { pub(crate) a: u64, pub(crate) b: u64, pub(crate) action: RuleAction }
 
 enum StepResult {
     Normal { nf_eid: u64, steps: usize, church_readable: bool },
@@ -46,7 +46,7 @@ enum StepResult {
 struct AffineTable {
     offsets: [u16; BUCKETS + 1],
     rules: Vec<AffineRule>,
-    unique_rules: usize,
+    raw: Vec<AffineRule>,
 }
 
 static TABLE: OnceLock<AffineTable> = OnceLock::new();
@@ -111,7 +111,7 @@ impl TableBuilder {
             rules.extend(bucket);
         }
         offsets[BUCKETS] = u16::try_from(rules.len()).expect("bucket table fits u16");
-        AffineTable { offsets, rules, unique_rules: self.raw.len() }
+        AffineTable { offsets, rules, raw: self.raw }
     }
 }
 
@@ -251,7 +251,7 @@ impl AffineTable {
 
 /// Fast O(1) check for single-node pure lambda normal forms `λ^k. Var(v)` and `λ^k. Nat(c)` (`1 <= k <= 7`).
 #[inline]
-fn check_pure_lam_leaf(eid: u64) -> Option<bool> {
+pub(crate) fn check_pure_lam_leaf(eid: u64) -> Option<bool> {
     let mut n = eid / 3;
     for d in 1u64..8 {
         if n < d { return Some((d == 1 && n == 0) || (d == 2 && n == 1)); }
@@ -261,9 +261,114 @@ fn check_pure_lam_leaf(eid: u64) -> Option<bool> {
     None
 }
 
+pub(crate) fn raw_rules() -> &'static [AffineRule] { &affine_table().raw }
+
+#[inline]
+fn apply_aff(a: &mut u128, b: &mut u128, mul: u128, add: u128) -> Option<()> {
+    *a = a.checked_mul(mul)?.checked_add(add)?;
+    *b = b.checked_mul(mul)?;
+    (*a <= u128::from(u64::MAX) && *b <= u128::from(u64::MAX)).then_some(())
+}
+
+#[inline]
+fn gamma_aff(val: u64) -> Option<(u128, u128)> {
+    if val == 0 { return Some((2, 0)); }
+    let block = u128::from(val) + 1;
+    let z = 127 - block.leading_zeros();
+    let shift = 2 * z + 1;
+    if shift >= 64 { return None; }
+    let pow_z = 1u128 << z;
+    Some((1u128 << shift, (pow_z | ((block - pow_z) << (z + 1))) - 1))
+}
+
+/// Symbolic linear form `(a, b, d_cut)` for `expr` with tail-cut `cut`:
+/// replacing `expr.nodes[cut..]` by any subtree `X` of EID `q` at depth `d_cut` yields `a + b * q`.
+pub(crate) fn prefix_linear_u64(expr: &Expr, cut: usize) -> Option<(u64, u64, u64)> {
+    if cut > expr.nodes.len() { return None; }
+    let (mut meta, mut pending, mut d) = (Vec::with_capacity(cut), Vec::new(), 0u64);
+    for (idx, node) in expr.nodes[..cut].iter().enumerate() {
+        meta.push((d, pending.is_empty()));
+        match node.kind {
+            NodeKind::App { right } => { d = d.checked_add(node.k)?; pending.push((right, d)); }
+            NodeKind::Var(_) | NodeKind::Nat(_) => {
+                let (exp_r, pd) = pending.pop()?;
+                if exp_r != idx + 1 { return None; }
+                d = pd;
+            }
+        }
+    }
+    if !pending.is_empty() { return None; }
+    let (d_cut, mut a, mut b) = (d, 0u128, 1u128);
+    for (node, (d_start, last)) in expr.nodes[..cut].iter().rev().zip(meta.into_iter().rev()) {
+        let (k, d_inner) = (node.k, d_start.checked_add(node.k)?);
+        let packed = k >= GAMMA;
+        if last {
+            if !matches!(node.kind, NodeKind::App { .. }) { return None; }
+            apply_aff(&mut a, &mut b, if packed { 2 } else { 3 }, u128::from(d_inner) + u128::from(!packed))?;
+        } else {
+            let base = u128::from(d_inner) + if packed { 2 } else { 3 };
+            match &node.kind {
+                NodeKind::Var(v) if *v < d_inner => apply_aff(&mut a, &mut b, base, u128::from(*v))?,
+                NodeKind::Var(_) => return None,
+                NodeKind::App { .. } => apply_aff(&mut a, &mut b, base, u128::from(d_inner) + u128::from(!packed))?,
+                NodeKind::Nat(c) => {
+                    let (gm, ga) = gamma_aff(c.to_u64()?)?;
+                    apply_aff(&mut a, &mut b, gm, ga)?;
+                    apply_aff(&mut a, &mut b, base, u128::from(d_inner) + if packed { 1 } else { 2 })?;
+                }
+            }
+        }
+        if packed { let (gm, ga) = gamma_aff(k - GAMMA)?; apply_aff(&mut a, &mut b, gm, ga)?; }
+        for off in (0..k.min(GAMMA)).rev() {
+            let dp = u128::from(d_start + off);
+            apply_aff(&mut a, &mut b, if last { 3 } else { dp + 3 }, dp)?;
+        }
+    }
+    Some((a as u64, b as u64, d_cut))
+}
+
+/// Symbolic linear form `(a, b)` for `expr` ending in a trailing `Nat(q)` leaf: `EID(q) = a + b * q`.
+pub(crate) fn prefix_nat_tail_u64(expr: &Expr) -> Option<(u64, u64)> {
+    let last_idx = expr.nodes.len().checked_sub(1)?;
+    let (pa, pb, d_cut) = prefix_linear_u64(expr, last_idx)?;
+    let (k, d_inner) = (expr.nodes[last_idx].k, d_cut.checked_add(expr.nodes[last_idx].k)?);
+    let (mut la, mut lb) = (0u128, 1u128);
+    if k >= GAMMA {
+        apply_aff(&mut la, &mut lb, 2, u128::from(d_inner) + 1)?;
+        let (gm, ga) = gamma_aff(k - GAMMA)?;
+        apply_aff(&mut la, &mut lb, gm, ga)?;
+    } else {
+        apply_aff(&mut la, &mut lb, 3, u128::from(d_inner) + 2)?;
+    }
+    for off in (0..k.min(GAMMA)).rev() { apply_aff(&mut la, &mut lb, 3, u128::from(d_cut + off))?; }
+    let a = u128::from(pa).checked_add(u128::from(pb).checked_mul(la)?)?;
+    let b = u128::from(pb).checked_mul(lb)?;
+    Some((u64::try_from(a).ok()?, u64::try_from(b).ok()?))
+}
+
+#[inline]
+pub(crate) fn has_any_redex(expr: &Expr) -> bool {
+    expr.nodes.iter().enumerate().any(|(i, n)| {
+        matches!(n.kind, NodeKind::App { .. })
+            && expr.nodes.get(i + 1).is_some_and(|l| l.k > 0 || matches!(l.kind, NodeKind::Nat(_)))
+    })
+}
+
+pub(crate) fn shift_body_nodes(slice: &[Node], app_k: u64, d_cut: u64, out: &mut Vec<Node>) {
+    for (j, n) in slice.iter().enumerate() {
+        let k = if j == 0 { n.k - 1 + app_k } else { n.k };
+        let kind = match &n.kind {
+            NodeKind::App { right: r } => NodeKind::App { right: r - 1 },
+            NodeKind::Var(v) if *v > d_cut => NodeKind::Var(v - 1),
+            other => other.clone(),
+        };
+        out.push(Node { k, kind });
+    }
+}
+
 /// Total number of verified pure-beta affine progression rules (table rules + `Nat` / `λ^{1..=7}. Nat` lanes).
 #[must_use]
-pub fn rule_count() -> usize { affine_table().unique_rules + 8 }
+pub fn rule_count() -> usize { affine_table().raw.len() + 8 }
 
 /// Resolve a closed `eid-v1` (`context == 0`) in O(1) via verified pure-beta affine progressions,
 /// chasing redirects up to `32` hops.

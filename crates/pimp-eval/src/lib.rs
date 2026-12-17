@@ -3,9 +3,11 @@
 //! Zero floating-point arithmetic (`0` floats). `wasm32`-clean.
 
 pub mod affine;
+pub(crate) mod affine_stream;
 pub mod blind_bridge;
 pub mod blind_fuse;
 pub mod census;
+mod census_fast;
 pub mod church_blind;
 pub mod dag;
 mod dag_fold;
@@ -16,6 +18,7 @@ pub mod loop_fuse;
 mod loop_nested;
 pub mod prove_bridge;
 pub mod session;
+mod session_prove;
 pub mod sym_nat;
 mod sym_nat_mod;
 pub mod term;
@@ -34,7 +37,10 @@ pub use blind_fuse::{
     try_fuse_expr_to_plan, try_fuse_func_to_plan, FastBlindPlan, StepSpec,
     DEFAULT_UNBOUNDED_HORIZON,
 };
-pub use census::{census_eids, census_eids_with, census_fids, census_peids, CensusReport, EquivClass};
+pub use census::{
+    census_eids, census_eids_summary, census_eids_with, census_fids, census_peid_slice,
+    census_peids, CensusReport, EquivClass,
+};
 pub use church_blind::{
     recognize_compiled_pid, try_eval_compiled_church, try_eval_compiled_church_with_limits,
     try_eval_compiled_pid, ChurchBlindResult, CompiledPid, DEFAULT_CHURCH_MAX_NODES,
@@ -55,9 +61,10 @@ pub use limb_index::golf::GolfConfig;
 pub use limb_index::Metric as GolfMetric;
 pub use limb_prove::tree::TreeProver;
 pub use prove_bridge::{
-    golf_limb_nodes, golf_limb_nodes_with, golf_peid, golf_peid_with, golf_pid, golf_pid_with,
-    prove_blind_stop, prove_eid, prove_eid_with, prove_lid, prove_lid_with, prove_limb_nodes,
-    prove_limb_nodes_with, GolfReport, ProveBackend, ProveReport, ProveVerdict,
+    golf_limb_nodes, golf_limb_nodes_with, golf_peid, golf_peid_with, golf_peid_with_opts,
+    golf_pid, golf_pid_with, golf_pid_with_opts, prove_blind_stop, prove_eid, prove_eid_with,
+    prove_lid, prove_lid_with, prove_limb_nodes, prove_limb_nodes_with, GolfReport, ProveBackend,
+    ProveReport, ProveVerdict,
 };
 pub use session::{EvalSession, SessionEvalResult};
 pub use sym_nat::{SymExpr, SymNat, SymOp, SymTetrate};

@@ -9,6 +9,7 @@
 use crate::dag::{DagEngine, DagStatus};
 use crate::eval::EvalBudget;
 use crate::session::{dag_max_work, has_nat, is_mod3_eq2};
+use crate::session_prove::{balanced_binary_node_guard, MAX_PROVE_LIMB_NODES};
 use blind_bigint::Nat as BlindNat;
 use blind_codec::Limits as BlindLimits;
 use blind_core::proof_cert::{export_lean4_region_theorem, ProofAxiom};
@@ -20,8 +21,8 @@ use limb_prove::tree::{TreeProof, TreeProveOpts, TreeProver};
 use num_bigint::BigUint;
 use num_traits::{ToPrimitive, Zero};
 use pimp_codec::{
-    decode_eid, decode_eid_u64_fast, format_expr, peid_to_limb_nodes, pid_to_limb_nodes,
-    pimp_to_limb_nodes, BridgedExpr, CodecError, InteropError, NatToLimb,
+    decode_eid, decode_eid_u64_fast, format_expr, peid_to_limb_nodes_with, pid_to_limb_nodes_with,
+    pimp_to_limb_nodes, BridgedExpr, CodecError, InteropError, NatToLimb, PidCompileOpts,
 };
 
 /// Formal termination / normalization verdict from the unified prover.
@@ -68,12 +69,8 @@ pub struct GolfReport {
 }
 
 fn report(
-    verdict: ProveVerdict,
-    backend: ProveBackend,
-    cert_tag: Option<String>,
-    lean_cert: Option<String>,
-    detail: String,
-    normal_form: Option<String>,
+    verdict: ProveVerdict, backend: ProveBackend, cert_tag: Option<String>,
+    lean_cert: Option<String>, detail: String, normal_form: Option<String>,
 ) -> ProveReport {
     ProveReport { verdict, backend, cert_tag, lean_cert, detail, normal_form }
 }
@@ -117,74 +114,47 @@ pub fn prove_limb_nodes_with(prover: &mut TreeProver, nodes: &[LimbNode], deep: 
     let blc_bits = format_blc(nodes);
     match prover.prove(nodes, &opts) {
         TreeProof::Normal { steps, nf_tree, cert } => report(
-            ProveVerdict::NormalForm,
-            ProveBackend::LimbProveTree,
+            ProveVerdict::NormalForm, ProveBackend::LimbProveTree,
             cert.as_ref().map(|c| c.kind_name().to_owned()),
             cert.as_ref().and_then(|c| blc_bits.as_deref().map(|b| c.format_blc(b))),
             format!("normal form in {steps} steps ({} AST nodes)", ast_nodes(&nf_tree)),
             Some(format_lam(&nf_tree)),
         ),
         TreeProof::NormalSymbolic { symbol, work } => {
-            let label = symbol.label();
-            let rank = symbol.size_rank().format_short();
+            let (label, rank) = (symbol.label(), symbol.size_rank().format_short());
             report(
-                ProveVerdict::NormalForm,
-                ProveBackend::LimbProveTree,
-                Some("symbolic".to_owned()),
-                None,
-                format!("symbolic normal form {label} (size {rank}, work={work})"),
-                Some(label),
+                ProveVerdict::NormalForm, ProveBackend::LimbProveTree, Some("symbolic".to_owned()),
+                None, format!("symbolic normal form {label} (size {rank}, work={work})"), Some(label),
             )
         }
         TreeProof::NormalCompact { method, rules, nodes: nf_nodes, work, .. } => report(
-            ProveVerdict::NormalForm,
-            ProveBackend::LimbProveTree,
-            Some(format!("compact({method})")),
-            None,
-            format!("compact normal form via {method} (rules={rules}, nodes={nf_nodes}, work={work})"),
-            None,
+            ProveVerdict::NormalForm, ProveBackend::LimbProveTree, Some(format!("compact({method})")),
+            None, format!("compact normal form via {method} (rules={rules}, nodes={nf_nodes}, work={work})"), None,
         ),
         TreeProof::Divergent { cert } => {
-            let tag = cert.kind_name().to_owned();
-            let lean_cert = blc_bits.as_deref().map(|b| cert.format_blc(b));
-            report(
-                ProveVerdict::NonTerminating,
-                ProveBackend::LimbProveTree,
-                Some(tag.clone()),
-                lean_cert,
-                format!("certified divergent via {tag}"),
-                None,
-            )
+            let (tag, lean_cert) = (cert.kind_name().to_owned(), blc_bits.as_deref().map(|b| cert.format_blc(b)));
+            report(ProveVerdict::NonTerminating, ProveBackend::LimbProveTree, Some(tag.clone()), lean_cert, format!("certified divergent via {tag}"), None)
         }
-        TreeProof::Unknown => unknown_report(
-            ProveBackend::LimbProveTree,
-            "limb_prove::tree::TreeProver inconclusive within budget".to_owned(),
-        ),
+        TreeProof::Unknown => unknown_report(ProveBackend::LimbProveTree, "limb_prove::tree::TreeProver inconclusive within budget".to_owned()),
     }
 }
 
 /// Prove normalization or certified divergence of a closed preorder `Limb` node tape
 /// via a fresh [`TreeProver`], extracting `BlcVerify.lean` certificate payloads.
 #[must_use]
-pub fn prove_limb_nodes(nodes: &[LimbNode], deep: bool) -> ProveReport {
-    prove_limb_nodes_with(&mut TreeProver::new(), nodes, deep)
-}
+pub fn prove_limb_nodes(nodes: &[LimbNode], deep: bool) -> ProveReport { prove_limb_nodes_with(&mut TreeProver::new(), nodes, deep) }
 
 /// Decode a closed `Limb` `LID` and prove normalization or certified divergence using a warm [`TreeProver`].
 #[must_use]
 pub fn prove_lid_with(prover: &mut TreeProver, lid: &BigUint, deep: bool) -> ProveReport {
     let mut nodes = Vec::new();
-    if Rank::from(lid.clone()).decode(0, &mut nodes).is_none() {
-        return unknown_report(ProveBackend::LimbProveTree, format!("failed to decode LID {lid}"));
-    }
+    if Rank::from(lid.clone()).decode(0, &mut nodes).is_none() { return unknown_report(ProveBackend::LimbProveTree, format!("failed to decode LID {lid}")); }
     prove_limb_nodes_with(prover, &nodes, deep)
 }
 
 /// Decode a closed `Limb` `LID` and prove normalization or certified divergence.
 #[must_use]
-pub fn prove_lid(lid: &BigUint, deep: bool) -> ProveReport {
-    prove_lid_with(&mut TreeProver::new(), lid, deep)
-}
+pub fn prove_lid(lid: &BigUint, deep: bool) -> ProveReport { prove_lid_with(&mut TreeProver::new(), lid, deep) }
 
 /// Prove normalization or certified divergence of a closed Pimp `EID` (`context = 0`) using a
 /// warm reusable [`TreeProver`].
@@ -232,8 +202,20 @@ pub fn prove_eid_with(
             nf,
         ));
     }
+    if !balanced_binary_node_guard(&expr) {
+        return Ok(unknown_report(
+            ProveBackend::PimpDag,
+            format!("DagEngine {:?}; BalancedBinary conversion exceeds node guard", dres.status),
+        ));
+    }
     Ok(match pimp_to_limb_nodes(&expr, 0, &mut NatToLimb::BalancedBinary) {
-        Ok(limb_nodes) => prove_limb_nodes_with(prover, &limb_nodes, deep),
+        Ok(limb_nodes) if limb_nodes.len() <= MAX_PROVE_LIMB_NODES => {
+            prove_limb_nodes_with(prover, &limb_nodes, deep)
+        }
+        Ok(limb_nodes) => unknown_report(
+            ProveBackend::PimpDag,
+            format!("DagEngine {:?}; BalancedBinary tape too large ({} nodes)", dres.status, limb_nodes.len()),
+        ),
         Err(e) => unknown_report(
             ProveBackend::PimpDag,
             format!("DagEngine {:?}; BalancedBinary conversion failed: {e}", dres.status),
@@ -357,16 +339,36 @@ pub fn golf_limb_nodes(nodes: &[LimbNode], metric: Metric) -> Option<GolfReport>
     golf_limb_nodes_with(nodes, &config)
 }
 
+/// Compile a Blind `PID` to pure-β `Limb` nodes with explicit [`PidCompileOpts`] and compress it.
+pub fn golf_pid_with_opts(
+    pid: &BigUint,
+    config: &GolfConfig,
+    compile_opts: PidCompileOpts,
+) -> Result<Option<GolfReport>, InteropError> {
+    let (nodes, _) = pid_to_limb_nodes_with(pid, compile_opts)?;
+    Ok(golf_limb_nodes_with(&nodes, config))
+}
+
 /// Compile a Blind `PID` to pure-β `Limb` nodes and compress it with an explicit [`GolfConfig`].
 pub fn golf_pid_with(pid: &BigUint, config: &GolfConfig) -> Result<Option<GolfReport>, InteropError> {
-    let (nodes, _) = pid_to_limb_nodes(pid)?;
-    Ok(golf_limb_nodes_with(&nodes, config))
+    golf_pid_with_opts(pid, config, PidCompileOpts::default())
 }
 
 /// Compile a Blind `PID` to pure-β `Limb` nodes and compress it with [`golf_limb_nodes`].
 pub fn golf_pid(pid: &BigUint, metric: Metric) -> Result<Option<GolfReport>, InteropError> {
-    let config = GolfConfig { metric, ..GolfConfig::default() };
-    golf_pid_with(pid, &config)
+    golf_pid_with(pid, &GolfConfig { metric, ..GolfConfig::default() })
+}
+
+/// Compile a bridged Pimp expression (`PEID`) to pure-β `Limb` nodes with explicit
+/// [`PidCompileOpts`] (unfolding `Nat` up to `max_nat`) and compress it.
+pub fn golf_peid_with_opts(
+    be: &BridgedExpr,
+    max_nat: u64,
+    config: &GolfConfig,
+    compile_opts: PidCompileOpts,
+) -> Result<Option<GolfReport>, InteropError> {
+    let nodes = peid_to_limb_nodes_with(be, &mut NatToLimb::Unfold { max_nat }, compile_opts)?;
+    Ok(golf_limb_nodes_with(&nodes, config))
 }
 
 /// Compile a bridged Pimp expression (`PEID`) to pure-β `Limb` nodes (unfolding `Nat` up to
@@ -376,8 +378,7 @@ pub fn golf_peid_with(
     max_nat: u64,
     config: &GolfConfig,
 ) -> Result<Option<GolfReport>, InteropError> {
-    let nodes = peid_to_limb_nodes(be, &mut NatToLimb::Unfold { max_nat })?;
-    Ok(golf_limb_nodes_with(&nodes, config))
+    golf_peid_with_opts(be, max_nat, config, PidCompileOpts::default())
 }
 
 /// Compile a bridged Pimp expression (`PEID`) to pure-β `Limb` nodes (unfolding `Nat` up to
@@ -387,8 +388,7 @@ pub fn golf_peid(
     max_nat: u64,
     metric: Metric,
 ) -> Result<Option<GolfReport>, InteropError> {
-    let config = GolfConfig { metric, ..GolfConfig::default() };
-    golf_peid_with(be, max_nat, &config)
+    golf_peid_with(be, max_nat, &GolfConfig { metric, ..GolfConfig::default() })
 }
 
 #[cfg(test)]

@@ -10,8 +10,7 @@ use crate::sym_nat::SymNat;
 use limb_codec::{Limits, Rank, ResultRow, Status};
 use limb_eval::grammar::{Budget as GrammarBudget, Symbol};
 use limb_eval::Engine as LimbEngine;
-use limb_prove::demand_pos::prove_normal_demand_nodes;
-use limb_prove::tree::{TreeProof, TreeProveOpts, TreeProver};
+use limb_prove::tree::TreeProver;
 use num_bigint::BigUint;
 use num_traits::ToPrimitive;
 use pimp_codec::{
@@ -39,11 +38,11 @@ impl SessionEvalResult {
         Self { status: EvalStatus::Cycle, is_cycle: true, expr: None, sym_nat: None, symbol: None, steps }
     }
     #[inline]
-    fn normal(expr: Option<Expr>, sym_nat: Option<SymNat>, steps: usize) -> Self {
+    pub(crate) fn normal(expr: Option<Expr>, sym_nat: Option<SymNat>, steps: usize) -> Self {
         Self { status: EvalStatus::NormalForm, is_cycle: false, expr, sym_nat, symbol: None, steps }
     }
     #[inline]
-    fn symbolic(sym_nat: Option<SymNat>, symbol: Option<Symbol>, steps: usize) -> Self {
+    pub(crate) fn symbolic(sym_nat: Option<SymNat>, symbol: Option<Symbol>, steps: usize) -> Self {
         Self { status: EvalStatus::NormalForm, is_cycle: false, expr: None, sym_nat, symbol, steps }
     }
 }
@@ -53,8 +52,8 @@ impl SessionEvalResult {
 pub struct EvalSession {
     limb: LimbEngine,
     dag: DagEngine,
-    prover: Option<TreeProver>,
-    tree_buf: Vec<limb_codec::Node>,
+    pub(crate) prover: Option<TreeProver>,
+    pub(crate) tree_buf: Vec<limb_codec::Node>,
     out_buf: Vec<limb_codec::Node>,
 }
 
@@ -121,7 +120,7 @@ pub(crate) fn is_pure_church_readable(expr: &Expr, context: u64) -> bool {
     }
 }
 
-fn fill_limb_tree(expr: &Expr, buf: &mut Vec<limb_codec::Node>) -> bool {
+pub(crate) fn fill_limb_tree(expr: &Expr, buf: &mut Vec<limb_codec::Node>) -> bool {
     buf.clear();
     if expr.nodes.is_empty() {
         return false;
@@ -297,62 +296,6 @@ impl EvalSession {
             decode_eid(eid, context)?
         };
         Ok(self.eval_expr_fast(&expr, context, budget))
-    }
-
-    /// Evaluate `expr` at binder depth `context`, escalating closed `Nat`-free open/cycle outcomes
-    /// through `limb_prove::tree::prove_tree` (and demand normalization) to promote formally
-    /// certified divergence to [`EvalStatus::NonTerminating`] (never promoting uncertified
-    /// heuristic cycles) or certified normal forms to [`EvalStatus::NormalForm`].
-    pub fn prove_expr_if_open(
-        &mut self,
-        expr: &Expr,
-        context: u64,
-        budget: EvalBudget,
-    ) -> SessionEvalResult {
-        let res = self.eval_expr_fast(expr, context, budget);
-        if context != 0
-            || has_nat(expr)
-            || !matches!(
-                res.status,
-                EvalStatus::StepLimit | EvalStatus::NodeLimit | EvalStatus::Cycle
-            )
-        {
-            return res;
-        }
-        if !fill_limb_tree(expr, &mut self.tree_buf) {
-            return res;
-        }
-        let opts = TreeProveOpts {
-            max_steps: (budget.max_steps as u64).max(4_096),
-            max_nodes: (budget.max_nodes as u64).max(100_000),
-            grammar_bits: budget.max_pow_bits.max(65_536),
-            deep: false,
-            ..TreeProveOpts::default()
-        };
-        let prover = self.prover.get_or_insert_with(TreeProver::new);
-        match prover.prove(&self.tree_buf, &opts) {
-            TreeProof::Divergent { .. } => SessionEvalResult {
-                status: EvalStatus::NonTerminating, is_cycle: res.is_cycle,
-                expr: None, sym_nat: None, symbol: None, steps: res.steps,
-            },
-            TreeProof::Normal { steps, nf_tree, .. } => SessionEvalResult::normal(
-                Some(limb_nodes_to_pimp(&nf_tree)), None, usize::try_from(steps).unwrap_or(usize::MAX),
-            ),
-            TreeProof::NormalSymbolic { symbol, work } => {
-                let sn = symbol.is_church()
-                    .then(|| symbol.count().value(opts.grammar_bits).map(SymNat::from_biguint))
-                    .flatten();
-                SessionEvalResult::symbolic(sn, Some(symbol), work)
-            }
-            TreeProof::NormalCompact { work, .. } => SessionEvalResult::normal(None, None, work),
-            TreeProof::Unknown => {
-                if prove_normal_demand_nodes(&self.tree_buf, 64_000) {
-                    SessionEvalResult::normal(None, None, res.steps)
-                } else {
-                    res
-                }
-            }
-        }
     }
 
     /// Read any [`Expr`] as an exact [`SymNat`] via `O(1)` direct `Nat` or [`DagEngine::eval_id_as_sym_nat`].
