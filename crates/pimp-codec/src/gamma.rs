@@ -48,6 +48,35 @@ pub fn gamma_encode_u64(val: u64, rem: &BigUint) -> BigUint {
     p - 1u32
 }
 
+/// Pure `u64`/`u128` Elias-gamma encoder returning `None` if the encoded value exceeds `u64::MAX`.
+///
+/// Exact inverse of [`gamma_decode_u64`] whenever the result fits in `u64`.
+#[must_use]
+pub fn gamma_encode_u64_only(val: u64, rem: u64) -> Option<u64> {
+    if val == 0 {
+        return rem.checked_mul(2);
+    }
+    let block = u128::from(val) + 1;
+    let z = 127 - block.leading_zeros();
+    let pow_z = 1u128 << z;
+    let t = block - pow_z;
+    let low = pow_z | (t << (z + 1));
+    let shift = 2 * z + 1;
+    let p = if rem == 0 {
+        low
+    } else {
+        if shift >= 128 {
+            return None;
+        }
+        let hi = u128::from(rem) << shift;
+        if (hi >> shift) != u128::from(rem) {
+            return None;
+        }
+        low | hi
+    };
+    u64::try_from(p - 1).ok()
+}
+
 /// Fast `u64` decode returning `(val, rem)` when `n` fits in `u64`.
 #[must_use]
 pub fn gamma_decode_u64(n: u64) -> (u64, u64) {

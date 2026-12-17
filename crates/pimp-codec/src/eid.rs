@@ -2,7 +2,8 @@
 //!
 //! Zero floating-point arithmetic. Mirrors `docs/FORMAT.md` Section 2.
 
-use crate::gamma::{gamma_decode, gamma_decode_u64, gamma_encode, gamma_encode_u64};
+use crate::gamma::{gamma_decode, gamma_encode, gamma_encode_u64};
+pub use crate::eid_u64::{decode_eid_u64_fast, encode_eid_u64};
 use num_bigint::BigUint;
 use num_integer::Integer;
 use num_traits::{ToPrimitive, Zero};
@@ -335,119 +336,6 @@ pub(crate) fn encode_expr_stream(
     }
 
     Ok(acc)
-}
-
-fn decode_head_u64(n: &mut u64, depth: u64, more: bool) -> Result<Node, CodecError> {
-    let mut d = depth;
-    for k in 0..GAMMA {
-        if more {
-            let d128 = u128::from(d);
-            let base = d128 + 3;
-            let n128 = u128::from(*n);
-            let q = (n128 / base) as u64;
-            let r = n128 % base;
-            if r < d128 {
-                *n = q;
-                return Ok(Node { k, kind: NodeKind::Var(r as u64) });
-            }
-            if r == d128 {
-                *n = q;
-                d = d.checked_add(1).ok_or(CodecError::DepthOverflow)?;
-                continue;
-            }
-            if r == d128 + 1 {
-                *n = q;
-                return Ok(Node { k, kind: NodeKind::App { right: 0 } });
-            }
-            let (c, h) = gamma_decode_u64(q);
-            *n = h;
-            return Ok(Node { k, kind: NodeKind::Nat(BigUint::from(c)) });
-        }
-        if *n < d {
-            let v = *n;
-            *n = 0;
-            return Ok(Node { k, kind: NodeKind::Var(v) });
-        }
-        let diff = *n - d;
-        let q = diff / 3;
-        let r = diff % 3;
-        if r == 0 {
-            *n = q;
-            d = d.checked_add(1).ok_or(CodecError::DepthOverflow)?;
-            continue;
-        }
-        if r == 1 {
-            *n = q;
-            return Ok(Node { k, kind: NodeKind::App { right: 0 } });
-        }
-        *n = 0;
-        return Ok(Node { k, kind: NodeKind::Nat(BigUint::from(q)) });
-    }
-
-    // Run-length Elias-gamma header (`k >= GAMMA`).
-    let (extra, h) = gamma_decode_u64(*n);
-    let k_total = GAMMA.checked_add(extra).ok_or(CodecError::DepthOverflow)?;
-    let d_inner = d.checked_add(extra).ok_or(CodecError::DepthOverflow)?;
-
-    if more {
-        let d128 = u128::from(d_inner);
-        let base = d128 + 2;
-        let h128 = u128::from(h);
-        let q = (h128 / base) as u64;
-        let r = h128 % base;
-        if r < d128 {
-            *n = q;
-            return Ok(Node { k: k_total, kind: NodeKind::Var(r as u64) });
-        }
-        if r == d128 {
-            *n = q;
-            return Ok(Node { k: k_total, kind: NodeKind::App { right: 0 } });
-        }
-        let (c, h2) = gamma_decode_u64(q);
-        *n = h2;
-        Ok(Node { k: k_total, kind: NodeKind::Nat(BigUint::from(c)) })
-    } else if h < d_inner {
-        *n = 0;
-        Ok(Node { k: k_total, kind: NodeKind::Var(h) })
-    } else {
-        let diff = h - d_inner;
-        let q = diff >> 1;
-        if (diff & 1) == 0 {
-            *n = q;
-            Ok(Node { k: k_total, kind: NodeKind::App { right: 0 } })
-        } else {
-            *n = 0;
-            Ok(Node { k: k_total, kind: NodeKind::Nat(BigUint::from(q)) })
-        }
-    }
-}
-
-/// Pure `u64`/`u128` fast-path decoder for `EID`s fitting in `u64` (zero `BigUint` cursor allocs).
-pub fn decode_eid_u64_fast(eid: u64, context: u64) -> Result<Expr, CodecError> {
-    let mut cursor = eid;
-    let mut nodes = Vec::new();
-    let mut pending: Vec<(usize, u64)> = Vec::new();
-    let mut d = context;
-    loop {
-        let more = !pending.is_empty();
-        let node = decode_head_u64(&mut cursor, d, more)?;
-        let idx = nodes.len();
-        let is_app = matches!(node.kind, NodeKind::App { .. });
-        let k = node.k;
-        nodes.push(node);
-        if is_app {
-            d = d.checked_add(k).ok_or(CodecError::DepthOverflow)?;
-            pending.push((idx, d));
-        } else if let Some((parent_idx, parent_d)) = pending.pop() {
-            if let NodeKind::App { right } = &mut nodes[parent_idx].kind {
-                *right = idx + 1;
-            }
-            d = parent_d;
-        } else {
-            debug_assert_eq!(cursor, 0);
-            return Ok(Expr { nodes });
-        }
-    }
 }
 
 /// Decode an arbitrary-precision `EID` into its canonical [`Expr`].

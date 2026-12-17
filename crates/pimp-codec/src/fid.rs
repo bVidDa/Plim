@@ -3,7 +3,7 @@
 //! Zero floating-point arithmetic. Mirrors `docs/FORMAT.md` Section 3.
 
 use crate::eid::{decode_expr_stream, encode_expr_stream, CodecError, Expr, Node, NodeKind};
-use crate::gamma::{gamma_decode, gamma_encode_u64};
+use crate::gamma::{gamma_decode, gamma_decode_u64, gamma_encode_u64};
 use num_bigint::BigUint;
 use num_traits::{ToPrimitive, Zero};
 
@@ -56,6 +56,34 @@ pub fn decode_fid(fid: &BigUint, context: u64) -> Result<Func, CodecError> {
         assigns,
         returns,
     })
+}
+
+/// Header fields unpacked from a `u64` `FID` in O(1) without decoding body expressions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct FidHeader {
+    /// Number of input parameters (`k`).
+    pub arity: u64,
+    /// Number of local assignments (`s`).
+    pub assigns: u64,
+    /// Number of return expressions (`m >= 1`).
+    pub returns: u64,
+    /// Remaining packed body cursor after the 3 Elias-gamma header fields.
+    pub body_cursor: u64,
+}
+
+/// Peek the `(arity, assigns, returns, body_cursor)` header of a `u64` `FID` in O(1)
+/// with zero allocations (never OOMs on `2^r - 1` or `u64::MAX`).
+#[must_use]
+pub fn peek_fid_u64(fid: u64) -> FidHeader {
+    let (arity, n1) = gamma_decode_u64(fid);
+    let (assigns, n2) = gamma_decode_u64(n1);
+    let (m_minus_1, body_cursor) = gamma_decode_u64(n2);
+    FidHeader {
+        arity,
+        assigns,
+        returns: m_minus_1 + 1,
+        body_cursor,
+    }
 }
 
 /// Convenience helper decoding a `u64` `FID`.

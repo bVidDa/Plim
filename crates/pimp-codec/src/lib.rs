@@ -2,36 +2,51 @@
 //!
 //! Zero floating-point arithmetic (`0` floats). `wasm32`-clean.
 
+pub mod bridged_compile;
 pub mod eid;
+pub mod eid_u64;
 pub mod fid;
 pub mod fmt;
 pub mod gamma;
 pub mod interop;
 pub mod peid;
 pub mod pid_compile;
+pub mod pid_compile_opt;
+pub mod slice;
 
-pub use eid::{
-    decode_eid, decode_eid_u64, decode_eid_u64_fast, encode_eid, CodecError, Expr, Node, NodeKind,
-    EID_FORMAT_ID, GAMMA,
+pub use bridged_compile::{
+    fid_to_limb_nodes, peid_to_lid, peid_to_lid_with, peid_to_limb_nodes, peid_to_limb_nodes_with,
+    pfid_to_lid, pfid_to_lid_with, pfid_to_limb_nodes, pfid_to_limb_nodes_with,
 };
-pub use fid::{decode_fid, decode_fid_u64, encode_fid, lower_single_output, Func, FID_FORMAT_ID};
+pub use eid::{
+    decode_eid, decode_eid_u64, encode_eid, CodecError, Expr, Node, NodeKind, EID_FORMAT_ID, GAMMA,
+};
+pub use eid_u64::{decode_eid_u64_fast, encode_eid_u64};
+pub use fid::{
+    decode_fid, decode_fid_u64, encode_fid, lower_single_output, peek_fid_u64, FidHeader, Func,
+    FID_FORMAT_ID,
+};
 pub use fmt::{
     format_bridged_expr, format_bridged_func, format_expr, format_expr_js, format_func,
     format_func_js,
 };
-pub use gamma::{gamma_decode, gamma_decode_u64, gamma_encode, gamma_encode_u64};
+pub use gamma::{
+    gamma_decode, gamma_decode_u64, gamma_encode, gamma_encode_u64, gamma_encode_u64_only,
+};
 pub use interop::{
     eid_to_lid, lid_to_eid, limb_nodes_to_pimp, pimp_to_limb_nodes, substitute_abstracted_nats,
     InteropError, NatToLimb,
 };
 pub use peid::{
     decode_peid, decode_peid_u64, decode_pfid, decode_pfid_u64, encode_peid, encode_pfid,
-    BridgedExpr, BridgedFunc, PEID_FORMAT_ID, PFID_FORMAT_ID,
+    peek_peid_eid_u64, peek_peid_u64, BridgedExpr, BridgedFunc, PeidHeader, PEID_FORMAT_ID,
+    PFID_FORMAT_ID,
 };
 pub use pid_compile::{
-    blind_nodes_to_limb_nodes, fid_to_limb_nodes, peid_to_lid, peid_to_limb_nodes, pfid_to_lid,
-    pfid_to_limb_nodes, pid_to_lid, pid_to_limb_nodes,
+    blind_nodes_to_limb_nodes, blind_nodes_to_limb_nodes_with, pid_to_lid, pid_to_lid_with,
+    pid_to_limb_nodes, pid_to_limb_nodes_with, PidCompileOpts,
 };
+pub use slice::PidSlice;
 
 #[cfg(test)]
 mod tests {
