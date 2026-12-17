@@ -149,7 +149,7 @@ fn cyclic_swap_single_temp_and_unmentioned_regs_share_zero_pin() {
 
 #[test]
 fn expand_limit_escalates_to_symbol_and_prove_never_uses_pool_atlas() {
-    // 1. Symbolic tower escalation: ((5 (λn. n 2)) 2) = 2^(2^(2^(2^(2^2)))) -> Symbol!
+    // 1a. ((5 (λn. n 2)) 2) now folds directly in FastDag to SymNat::Tetrate (2^^6, mod 1000 == 736)!
     let mut session = EvalSession::default();
     let tower5 = Expr {
         nodes: vec![
@@ -165,8 +165,27 @@ fn expand_limit_escalates_to_symbol_and_prove_never_uses_pool_atlas() {
     let tiny_budget = EvalBudget { max_nat_expand: 2, max_pow_bits: 1024, ..EvalBudget::default() };
     let res = session.eval_expr_fast(&tower5, 0, tiny_budget);
     assert_eq!(res.status, EvalStatus::NormalForm);
-    assert!(res.symbol.is_some(), "expected symbolic tower Symbol on escalation");
-    let lbl = res.symbol.as_ref().map(Symbol::label).unwrap();
+    assert_eq!(res.sym_nat.as_ref().map(|s| s.modulo(1_000)), Some(736));
+
+    // 1b. Non-Nat-leaf Church 2 iterated 2^10000 times: (10000 2) (λv0 v1. v0 (v0 v1)) = 2^(2^10000)
+    // hits DagStatus::ExpandLimit (symbolic k.pred() == None) and escalates to Limb Symbol!
+    let church2_tower = Expr {
+        nodes: vec![
+            Node { k: 0, kind: NodeKind::App { right: 4 } },
+            Node { k: 0, kind: NodeKind::App { right: 3 } },
+            Node { k: 0, kind: NodeKind::Nat(big(10_000)) },
+            Node { k: 0, kind: NodeKind::Nat(big(2)) },
+            Node { k: 2, kind: NodeKind::App { right: 6 } },
+            Node { k: 0, kind: NodeKind::Var(0) },
+            Node { k: 0, kind: NodeKind::App { right: 8 } },
+            Node { k: 0, kind: NodeKind::Var(0) },
+            Node { k: 0, kind: NodeKind::Var(1) },
+        ],
+    };
+    let sym_res = session.eval_expr_fast(&church2_tower, 0, tiny_budget);
+    assert_eq!(sym_res.status, EvalStatus::NormalForm);
+    assert!(sym_res.symbol.is_some(), "expected symbolic tower Symbol on ExpandLimit escalation");
+    let lbl = sym_res.symbol.as_ref().map(Symbol::label).unwrap();
     assert!(lbl.contains("2^"), "unexpected tower label: {lbl}");
 
     // 2. pool.prove_never via prove_blind_stop (cached PhaseAtlas path on PID 16669).
