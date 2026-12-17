@@ -17,11 +17,11 @@ use pimp_codec::{
     PidCompileOpts, PidSlice, EID_FORMAT_ID, FID_FORMAT_ID, PEID_FORMAT_ID, PFID_FORMAT_ID,
 };
 use pimp_eval::{
-    bterm_as_nat, bterm_as_nat_with_pool, bterm_to_expr, census_eids, census_eids_summary,
-    census_fids, census_peid_slice, census_peids, eval_bridged_with_pool,
-    eval_bterm_status_with_runtime, eval_lid_symbolic, golf_peid_with_opts, golf_pid_with_opts,
-    prove_blind_stop, prove_eid_with, prove_lid_with, BTerm, BlindRuntime, BorrowedBlindRuntime,
-    EvalBudget, EvalStatus, GolfConfig, GolfMetric,
+    bterm_as_nat, bterm_as_nat_with_pool, bterm_to_expr, census_eids_opts, census_fids,
+    census_peid_slice, census_peids, eval_bridged_with_pool, eval_bterm_status_with_runtime,
+    eval_lid_symbolic, golf_peid_with_opts, golf_pid_with_opts, prove_blind_stop, prove_eid_with,
+    prove_lid_with, BTerm, BlindRuntime, BorrowedBlindRuntime, EvalBudget, EvalStatus, GolfConfig,
+    GolfMetric,
 };
 use pimp_xd::{
     load_script_with_imports, parse_script, CompiledEnv, RunOptions, Script, Stmt, XdSession,
@@ -217,9 +217,10 @@ fn rpc_census(p: &JsonValue) -> Result<JsonValue, RpcErr> {
     let count = p.get("count").ok_or_else(|| RpcErr::bad("missing integer field 'count'"))?.as_u64().map_err(|e| RpcErr::bad(format!("field 'count': {e}")))?;
     let (ctx, budget) = (opt_u64(p, "context", 0)?, budget_from(p, 5_000, EvalBudget::default().max_nodes)?);
     let summary_only = opt_bool(p, "summary_only", false)?;
+    let prove_open = opt_bool(p, "prove_open", true)?;
     match kind {
         "eid" => {
-            let rep = if summary_only { census_eids_summary(&start, count, ctx, budget) } else { census_eids(&start, count, ctx, budget) };
+            let rep = census_eids_opts(&start, count, ctx, budget, summary_only, prove_open);
             Ok(census_report_json("eid", &rep))
         }
         "fid" => Ok(census_report_json("fid", &census_fids(&start, count, ctx, budget))),

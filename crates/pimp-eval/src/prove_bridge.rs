@@ -99,6 +99,8 @@ fn blind_axiom_tag(axiom: &ProofAxiom) -> &'static str {
         ProofAxiom::SinkProjected { .. } => "blind_never(sink_projected)",
         ProofAxiom::HierarchicalItsSummary(_) => "blind_never(hier_its)",
         ProofAxiom::HierarchicalMultiLocIts(_) => "blind_never(hier_multiloc)",
+        ProofAxiom::HierSinkProjected { .. } => "blind_never(hier_sink_projected)",
+        ProofAxiom::HierBackwardBasin(_) => "blind_never(hier_backward_basin)",
         ProofAxiom::SemigroupGrowthWitness { .. } => "blind_never(growth)",
     }
 }

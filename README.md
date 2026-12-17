@@ -1,6 +1,6 @@
 # Pimp-PLIM (`v0.6.0`)
 
-**Pimp-PLIM** (GitHub / local repository: [`Plim`](https://github.com/bVidDa/Plim)) defines four exact, gapless, duplicate-free bijections over $\mathbb{N}$ — `eid-v1`, `fid-v1`, `peid-v1`, and `pfid-v1` (wire-frozen since `v0.1.0`) — paired with the unified `.xd` language (`program`, `function`, `loop`) bridging [**Blind-TIPL**](https://github.com/bVidDa/Blind) (`v3.0.2`) and [**Limb-TILC**](https://github.com/bVidDa/Limb) (`v1.0.2`).
+**Pimp-PLIM** (GitHub / local repository: [`Plim`](https://github.com/bVidDa/Plim)) defines four exact, gapless, duplicate-free bijections over $\mathbb{N}$ — `eid-v1`, `fid-v1`, `peid-v1`, and `pfid-v1` (wire-frozen since `v0.1.0`) — paired with the unified `.xd` language (`program`, `function`, `loop`) bridging [**Blind-TIPL**](https://github.com/bVidDa/Blind) (`v3.1.0`) and [**Limb-TILC**](https://github.com/bVidDa/Limb) (`v1.1.0`).
 Every codec, evaluator, compiler, RPC surface, and proof runs with **zero floating-point arithmetic (`0` `f32`/`f64`)**, **zero built-in arithmetic operators**, and **pure-$\beta$ semantics without $\eta$-conversion** (`I = λv0. v0 ≠ Nat(1)`).
 Uncertified runtime cycles (`EvalStatus::Cycle`) are strictly separated from formally certified divergence (`EvalStatus::NonTerminating`, promoted only via `limb_prove::tree::prove_tree` or Blind's `Pool::first_zero_until` returning `StopResult::Never`).
 
@@ -34,10 +34,10 @@ Uncertified runtime cycles (`EvalStatus::Cycle`) are strictly separated from for
                     │ depends on                      │ depends on
                     ▼                                 ▼
 ┌────────────────────────────────────┐  ┌─────────────────────────────────┐
-│  Blind-TIPL  (v3.0.2)              │  │  Limb-TILC  (v1.0.2)            │
+│  Blind-TIPL  (v3.1.0)              │  │  Limb-TILC  (v1.1.0)            │
 │  github.com/bVidDa/Blind           │  │  github.com/bVidDa/Limb         │
 │  Bijective counter machines (PID)  │  │  Bijective pure-β λ-calc (LID)  │
-│  PhaseAtlas · La Gran Tabla · ITS  │  │  BLC 4..=42 · Ω_λ · BB_λ · Golf │
+│  PhaseAtlas · La Gran Tabla · ITS  │  │  BLC 4..=43 · Ω_λ · BB_λ · Golf │
 │  GF(2)/MCM · MCP · WASM · Lean 4   │  │  limb-rpc-1 · 5 deps · Lean 4   │
 └────────────────────────────────────┘  └────────────────┬────────────────┘
                                                          │ opt-in crate
@@ -74,14 +74,14 @@ cargo build --release -p pimp-cli
 .\scripts\verify_all.ps1
 ```
 
-To switch root `Cargo.toml` between local sibling checkouts and pinned GitHub tags (`v3.0.2` / `v1.0.2`), run `.\scripts\switch_deps.ps1 -Mode github` or copy `.cargo/config.toml.example` to `.cargo/config.toml`.
+To switch root `Cargo.toml` between local sibling checkouts and pinned GitHub tags (`v3.1.0` / `v1.1.0`), run `.\scripts\switch_deps.ps1 -Mode github` or copy `.cargo/config.toml.example` to `.cargo/config.toml`.
 
 ## Workspace & Examples
 
 - **`crates/pimp-codec`** (`wasm32`-clean): `eid-v1`, `fid-v1`, `peid-v1`, `pfid-v1` codecs, zero-alloc `u64` `eid_u64` & `O(1)` FID/PEID peeks, fixed-PID `PidSlice`, `EID <-> LID` interop, and pure-$\beta$ `PID/PEID/FID/PFID -> LID` compiler (`--opt` via `pid_compile_opt`).
 - **`crates/pimp-eval`** (`wasm32`-clean): `FastDag` (`dag_fold`) + `SymNat::Tetrate` / `sym_nat_mod` + `O(1)` `pred`/`sub`, push-sieve/streaming/64k-seed census (`affine_stream`, `census_fast`, `census_eids_summary`, `census_peid_slice`), `0`-open `session_prove`, 5-pass `loop_compact` + nested/`if` `loop_nested`, native `church_blind`, and `prove_bridge` (`prove` + `--golf`).
 - **`crates/pimp-xd`** (`wasm32`-clean core): strict JS-like `.xd` parser, unified `loop` compiler with auto-canonical register permutation, sandboxed relative `import`, and 3-tier `XdSession` (`runtime_helpers`).
-- **`crates/pimp-cli`**: CLI (`decode-*`, `eid-to-lid`, `lid-to-eid`, `pid-to-lid [--opt] [--golf]`, `peid-to-lid [--opt] [--golf]`, `fid-to-lid`, `compile-pid`, `symbolic-lid`, `prove`, `eval-eid`, `census-eid [--summary-only]`, `census-fid`, `census-peid`, `census-slice --pids ...`, `run`, `rpc`) and zero-dependency RFC-8259 JSON/NDJSON engine (`pimp-rpc-1`, `rpc_format.rs`).
+- **`crates/pimp-cli`**: CLI (`decode-*`, `eid-to-lid`, `lid-to-eid`, `pid-to-lid [--opt] [--golf]`, `peid-to-lid [--opt] [--golf]`, `fid-to-lid`, `compile-pid`, `symbolic-lid`, `prove`, `eval-eid`, `census-eid [--summary-only] [--no-prove-open]`, `census-fid`, `census-peid`, `census-slice --pids ...`, `run`, `rpc`) and zero-dependency RFC-8259 JSON/NDJSON engine (`pimp-rpc-1`, `rpc_format.rs`).
 - **`python/pimp/oracle.py`**: independent zero-float Python reference oracle for `eid-v1`, `fid-v1`, `peid-v1`, `pfid-v1`, and pure-$\beta$ evaluation.
 - **`lean/Pimp/`**: `13` Lean `4.37.0` modules (`Gamma`, `Eid`, `Fid`, `Peid`, `Semantics`, `SymNat`, `DagFusion`, `Interop`, `PidCompile`, `LoopFuse`, `Affine`, `Format`, `Audit`) totaling `124` audited theorems (`lean-toolchain` pinned to `leanprover/lean4:v4.37.0`).
 - **`examples/` (`9` scripts)**:

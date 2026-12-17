@@ -12,8 +12,8 @@ use pimp_codec::{
     format_bridged_func, format_expr, format_func, lid_to_eid, NatToLimb, PidSlice,
 };
 use pimp_eval::{
-    census_eids, census_eids_summary, census_fids, census_peid_slice, census_peids,
-    eval_lid_symbolic, CensusReport, EvalBudget, EvalSession, EvalStatus,
+    census_eids_opts, census_fids, census_peid_slice, census_peids, eval_lid_symbolic,
+    CensusReport, EvalBudget, EvalSession, EvalStatus,
 };
 use pimp_xd::{load_script_with_imports, run_script_file, RunOptions, Script, Stmt, XdSession};
 use std::env;
@@ -40,7 +40,7 @@ pub(crate) fn usage() -> ! {
            pimp prove lid <N> [--deep] [--json]\n\
            pimp prove pid <PID> <init0,init1,...> <stop_var> [horizon=1000000000] [--json]\n\
            pimp eval-eid <N> [max_steps=20000] [--json]\n\
-           pimp census-eid <START> <COUNT> [max_steps=5000] [--summary-only] [--json]\n\
+           pimp census-eid <START> <COUNT> [max_steps=5000] [--summary-only] [--no-prove-open] [--json]\n\
            pimp census-fid <START> <COUNT> [max_steps=5000] [--json]\n\
            pimp census-peid <START> <COUNT> [max_steps=5000] [--json]\n\
            pimp census-slice --pids <P0,P1,...> <START_EID> <COUNT> [max_steps=5000] [--json]\n\
@@ -203,17 +203,19 @@ fn cmd_eval_eid(args: &[String]) {
 fn cmd_census(args: &[String]) {
     let mut json_out = false;
     let mut summary_only = false;
+    let mut no_prove_open = false;
     let mut pos = Vec::new();
     for arg in &args[1..] {
         match arg.as_str() {
             "--json" => json_out = true,
             "--summary-only" => summary_only = true,
+            "--no-prove-open" => no_prove_open = true,
             other if other.starts_with("--") => die(&format!("unknown flag: {other}")),
             other => pos.push(other),
         }
     }
-    if summary_only && args[0] != "census-eid" {
-        die("--summary-only is only supported on census-eid");
+    if (summary_only || no_prove_open) && args[0] != "census-eid" {
+        die("--summary-only / --no-prove-open are only supported on census-eid");
     }
     if pos.len() < 2 {
         usage();
@@ -223,8 +225,7 @@ fn cmd_census(args: &[String]) {
     let max_steps: usize = pos.get(2).and_then(|s| s.parse().ok()).unwrap_or(5_000);
     let budget = EvalBudget { max_steps, ..EvalBudget::default() };
     let (kind, rep) = match args[0].as_str() {
-        "census-eid" if summary_only => ("eid", census_eids_summary(&start, count, 0, budget)),
-        "census-eid" => ("eid", census_eids(&start, count, 0, budget)),
+        "census-eid" => ("eid", census_eids_opts(&start, count, 0, budget, summary_only, !no_prove_open)),
         "census-fid" => ("fid", census_fids(&start, count, 0, budget)),
         _ => ("peid", census_peids(&start, count, budget)),
     };

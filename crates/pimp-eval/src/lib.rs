@@ -38,8 +38,8 @@ pub use blind_fuse::{
     DEFAULT_UNBOUNDED_HORIZON,
 };
 pub use census::{
-    census_eids, census_eids_summary, census_eids_with, census_fids, census_peid_slice,
-    census_peids, CensusReport, EquivClass,
+    census_eids, census_eids_opts, census_eids_summary, census_eids_with, census_fids,
+    census_peid_slice, census_peids, CensusReport, EquivClass,
 };
 pub use church_blind::{
     recognize_compiled_pid, try_eval_compiled_church, try_eval_compiled_church_with_limits,

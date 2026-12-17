@@ -14,7 +14,7 @@ This specification defines four exact, deterministic, gapless, duplicate-free bi
 3. `peid-v1`: $\mathbb{N} \leftrightarrow (\vec{P},\, \mathsf{Expr}(|\vec{P}|))$ — expressions bridged to a canonical sorted table of positive Blind `PID`s ($1 \le P_0 < \dots < P_{p-1}$).
 4. `pfid-v1`: $\mathbb{N} \leftrightarrow (\vec{P},\, \mathsf{Func}(|\vec{P}|))$ — functions bridged to a canonical sorted table of positive Blind `PID`s.
 
-It also defines the lossless `EID <-> LID` interoperability regimes and single-pass canonical pure-$\beta$ `PID / PEID / FID / PFID -> LID` compilation (with optional certified pure-$\beta$ `--golf` compression) targeting **Limb-TILC** ([`Limb`](https://github.com/bVidDa/Limb), `v1.0.2`, `nuevo-lambda`) and bridging **Blind-TIPL** ([`Blind`](https://github.com/bVidDa/Blind), `v3.0.2`).
+It also defines the lossless `EID <-> LID` interoperability regimes and single-pass canonical pure-$\beta$ `PID / PEID / FID / PFID -> LID` compilation (with optional `--opt` and certified pure-$\beta$ `--golf` compression) targeting **Limb-TILC** ([`Limb`](https://github.com/bVidDa/Limb), `v1.1.0`, `nuevo-lambda`) and bridging **Blind-TIPL** ([`Blind`](https://github.com/bVidDa/Blind), `v3.1.0`).
 
 ---
 
@@ -216,7 +216,7 @@ return gamma_encode(p, acc)
 
 ## 5. `EID <-> LID` & Canonical `PID / PEID / FID / PFID -> LID` Interop (`Limb-TILC`)
 
-`Limb-TILC` ([`Limb`](https://github.com/bVidDa/Limb), `v1.0.2`, `nuevo-lambda`, `limb_codec::Node` / `limb_codec::Rank`) defines a pure-$\beta$ $\lambda$-calculus bijection with no native `Nat` leaf. `Pimp-PLIM` provides lossless, zero-float preorder interop (`pimp_codec::interop`), single-pass canonical pure-$\beta$ compilation from every Blind and Pimp ID family into closed `Limb` terms (`pimp_codec::pid_compile`, encoding directly via `limb_codec::{encode, format_blc}` with zero redundant compilation or `EID` roundtrips), and certified pure-$\beta$ `--golf` compression (`pimp_eval::prove_bridge`, using `GolfResult::link_steps()`):
+`Limb-TILC` ([`Limb`](https://github.com/bVidDa/Limb), `v1.1.0`, `nuevo-lambda`, `limb_codec::Node` / `limb_codec::Rank`) defines a pure-$\beta$ $\lambda$-calculus bijection with no native `Nat` leaf. `Pimp-PLIM` provides lossless, zero-float preorder interop (`pimp_codec::interop`), single-pass canonical pure-$\beta$ compilation from every Blind and Pimp ID family into closed `Limb` terms (`pimp_codec::pid_compile` / `pid_compile_opt`, encoding directly via `limb_codec::{encode, format_blc}` with zero redundant compilation or `EID` roundtrips), and certified pure-$\beta$ `--golf` compression (`pimp_eval::prove_bridge`, using `GolfResult::link_steps()`):
 
 ### 5.1 `Limb -> Pimp` (`limb_nodes_to_pimp` / `lid_to_eid`)
 Exact 1-to-1 embedding for every `context >= 0`: every `limb_codec::Node` maps directly to `pimp_codec::Node` (`APP` $\mapsto$ `NodeKind::App { right }`, variable level `v` $\mapsto$ `NodeKind::Var(v)`), preserving `k` and preorder jump indices identically.

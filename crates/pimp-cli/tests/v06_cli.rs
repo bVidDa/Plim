@@ -207,4 +207,15 @@ fn rpc_v06_version_opt_summary_only_and_peid_slice() {
     // 10. Invalid PID table rejected cleanly
     assert_eq!(resps[9].get("ok").and_then(JsonValue::as_bool), Some(false));
     assert_eq!(resps[9].get("error").unwrap().get("code").and_then(JsonValue::as_str), Some("invalid_params"));
+
+    // 11. --no-prove-open CLI & RPC prove_open=false on open EID 107155 (leaves step_limits=1, non_terminating=0)
+    let cli_noprove = parse_json(run_cli(&["census-eid", "107155", "1", "--summary-only", "--no-prove-open", "--json"]).trim()).unwrap();
+    assert_eq!(cli_noprove.get("step_limits").and_then(JsonValue::as_str), Some("1"));
+    assert_eq!(cli_noprove.get("non_terminating").and_then(JsonValue::as_str), Some("0"));
+    let rpc_noprove = run_rpc_batch(&[
+        r#"{"id":11,"method":"census","params":{"kind":"eid","start":"107155","count":1,"summary_only":true,"prove_open":false}}"#.to_owned(),
+    ]);
+    let r11 = rpc_noprove[0].get("result").unwrap();
+    assert_eq!(r11.get("step_limits").and_then(JsonValue::as_str), Some("1"));
+    assert_eq!(r11.get("non_terminating").and_then(JsonValue::as_str), Some("0"));
 }

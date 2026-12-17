@@ -72,7 +72,7 @@
 
 ### Tier 0B / Tier 1 — `FastBlindPlan`, `loop_compact` & `loop_nested`
 - **Acyclic fusion (`blind_fuse.rs`):** Inlines first-order multi-call Blind pipelines into a single `RegionIr` and applies backward liveness (`live_rows`), single-use move coalescing (`coalesce_moves`), and flat L0 cone dead-op pruning (`blind_ir::prune_cone_dead_ops`).
-- **Compacted & nested/`if` loop fusion (`loop_fuse.rs`, `loop_compact.rs`, `loop_nested.rs`):** Lowers first-order `for`, `for..while`, unbounded `while`, nested loops (depth `<= 4`), and 1-tick `if` conditionals into a single step `RegionIr` via the 4-phase invariant-preserving scratch-draining epilogue followed by 5 width-reduction passes + `Blind v3.0.2` post-compaction (`$fib_add_loop` `7 -> 3` regs, `$gcd` `17 -> 9` regs). Surgical Tier-0B dispatch (`runtime_helpers.rs`) accelerates loop calls with Blind arguments while preserving Tier-1 single-call straight-line fusion.
+- **Compacted & nested/`if` loop fusion (`loop_fuse.rs`, `loop_compact.rs`, `loop_nested.rs`):** Lowers first-order `for`, `for..while`, unbounded `while`, nested loops (depth `<= 4`), and 1-tick `if` conditionals into a single step `RegionIr` via the 4-phase invariant-preserving scratch-draining epilogue followed by 5 width-reduction passes + `Blind v3.1.0` post-compaction (`$fib_add_loop` `7 -> 3` regs, `$gcd` `17 -> 9` regs). Surgical Tier-0B dispatch (`runtime_helpers.rs`) accelerates loop calls with Blind arguments while preserving Tier-1 single-call straight-line fusion.
 - **Lazy `PID` encoding & native `church_blind`:** Fused `RegionIr`s execute immediately in `Blind::Pool` with zero encoding overhead; canonical `PID` synthesis (`compile_plan_to_pid`) runs only on explicit request (`pimp compile-pid` / RPC `compile_pid`). Pure-$\beta$ compiled Blind `PID`s can also be recognized and accelerated directly via `pimp_eval::church_blind` against `&mut Pool`.
 
 ### Tier 2 — `Limb` `Y`-Safe Partial Evaluation & `BorrowedBlindRuntime`
@@ -85,25 +85,25 @@
 
 | Upstream Engine | Integrated Primitives | Used By |
 |---|---|---|
-| **Limb-TILC** (`v0.9.0` API / `v1.0.2`) | `limb_prove::tree::TreeProver` (lazily warm inside `EvalSession`, `BlcVerify.lean` `14` tags, `BIx`, `BT2`, `EagerSmartDemand`) | `EvalSession::prove_expr_if_open`, `prove_bridge::prove_{eid,lid}`, `pimp prove`, RPC `prove` |
+| **Limb-TILC** (`v1.1.0`) | `limb_prove::tree::TreeProver` (lazily warm inside `EvalSession`, `BlcVerify.lean` STLC/EvenBlock/LambdaI/CTL/Relay/peel, `EagerSmartDemand`) | `EvalSession::prove_expr_if_open`, `prove_bridge::prove_{eid,lid}`, `pimp prove`, RPC `prove` |
 | **Limb-TILC** | `limb_codec::{encode, format_blc, dag_to_nodes}` | Single-pass `PID/FID -> LID` compiler (`pimp-codec`), Stage 1 DAG unfolding (`limb_bridge.rs`) |
 | **Limb-TILC** | `limb_prove::golf_tree` + `GolfResult::link_steps()` + `Links.lean` | Pure-$\beta$ `--golf` compression on `pid-to-lid`, `peid-to-lid`, RPC `compile_pid` |
 | **Limb-TILC** | `limb_eval::Engine` (`normalize`, `normalize_tree`, `symbolic_tree`, `limb-arith` affine shortcuts) | `EvalSession::eval_lid`, `symbolic-lid`, Stage 1 partial eval |
-| **Blind-TIPL** (`v3.0.2`) | `blind_core::Pool::evaluate` (`PhaseAtlas`, cycle/fixed-point & recurrence acceleration) | `eval_fast_plan`, `BorrowedBlindRuntime` Rules A / B1 / B2 / B3 |
+| **Blind-TIPL** (`v3.1.0`) | `blind_core::Pool::evaluate` (`PhaseAtlas`, `RegionSummary`, `L1H1-D0`, cycle/recurrence acceleration) | `eval_fast_plan`, `BorrowedBlindRuntime` Rules A / B1 / B2 / B3 |
 | **Blind-TIPL** | `blind_core::Pool::first_zero_until` (`StopResult::{Found, Never, UpTo}`) | Rule B4, `StepSpec::Unbounded`, `prove_bridge::prove_blind_stop` |
-| **Blind-TIPL** | `prove_never_region_certificate` / Lean 4 region theorem export (`19` `ProofAxiom` variants) | `pimp prove pid`, RPC `prove(pid)` |
+| **Blind-TIPL** | `Pool::prove_never` / Lean 4 region theorem export (`21` `ProofAxiom` variants) | `pimp prove pid`, RPC `prove(pid)` |
 | **Blind-TIPL** | `blind_ir::{lower_tree, prune_cone_dead_ops, RegionIr}`, `blind_codec` | `.xd` `program` compiler, `blind_fuse.rs`, `loop_fuse.rs`, `compile-pid` |
 
 ---
 
 ## 4. Ecosystem Responsibility Boundaries
 
-| Concern | `Blind-TIPL` (`v3.0.2`) | `Limb-TILC` (`v1.0.2`) | `Pimp-PLIM` (`v0.6.0`) |
+| Concern | `Blind-TIPL` (`v3.1.0`) | `Limb-TILC` (`v1.1.0`) | `Pimp-PLIM` (`v0.6.0`) |
 |---|---|---|---|
 | **Repository** | `github.com/bVidDa/Blind` | `github.com/bVidDa/Limb` | `github.com/bVidDa/Plim` |
 | **Canonical IDs** | `PID` (TIPL counter machines) | `LID` (pure-$\beta$ BLC $\lambda$-terms) | `EID`, `FID`, `PEID`, `PFID` (frozen `v0.1.0`) |
 | **Core Model** | Register counter machines (`RegionIr`, L0/D0/`CALL`) | Pure-$\beta$ untyped $\lambda$-calculus (no $\eta$) | Pure-$\beta$ $\lambda$ + native Church `Nat` + bridged `PID` tables |
 | **Acceleration** | `PhaseAtlas`, La Gran Tabla, ITS, GF(2)/MCM | `limb-arith` affine shortcuts, symbolic towers, `--golf` | Push-sieve/64k-seed census, `FastDag`/`Tetrate`, compacted & nested/`if` `FastBlindPlan`, `church_blind` |
-| **Formal Prover** | `first_zero_until` + `19` `ProofAxiom`s + Lean 4 region export | `TreeProver` (`BlcVerify.lean` `14` tags) + `Links.lean` | Unified `pimp prove` / `0`-open `session_prove` + `13` Lean `4.37.0` modules (`124` theorems) |
+| **Formal Prover** | `first_zero_until` + `21` `ProofAxiom`s + Lean 4 region export | `TreeProver` (`BlcVerify.lean` STLC/CTL/Relay/LambdaI) + `Links.lean` | Unified `pimp prove` / `0`-open `session_prove` + `13` Lean `4.37.0` modules (`124` theorems) |
 | **Wire / RPC** | MCP / WASM / CLI | `limb-rpc-1` | `pimp-rpc-1` (`8` methods, harmonized with `limb-rpc-1`) |
 | **Cross-Engine Role** | Counter-machine engine | Functional engine (plus opt-in `limb-blind`) | Unified `.xd` language, dual-engine compiler & `PID <-> LID` bridge |

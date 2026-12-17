@@ -121,11 +121,11 @@ fn build_seed_table() -> Box<[SeedEntry]> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn record_eid_session_u64<const TRACK_CLASSES: bool>(
+fn record_eid_session_u64<const TRACK_CLASSES: bool, const ESCALATE: bool>(
     acc: &mut ChunkAcc, session: &mut EvalSession, expr: &Expr, ctx: u64,
     budget: EvalBudget, extra_steps: usize, src_u64: u64,
 ) {
-    let (res, direct_nat, church) = eval_and_classify_normal(session, expr, ctx, budget, true);
+    let (res, direct_nat, church) = eval_and_classify_normal(session, expr, ctx, budget, ESCALATE);
     if res.status != EvalStatus::NormalForm { acc.record_limit(res.status); return; }
     acc.normal_forms += 1;
     acc.max_steps_seen = acc.max_steps_seen.max(res.steps.saturating_add(extra_steps));
@@ -159,7 +159,7 @@ fn record_eid_session_big<const TRACK_CLASSES: bool, const ESCALATE: bool, F: Fn
     }
 }
 
-pub(crate) fn census_eids_acc<const TRACK_CLASSES: bool>(
+pub(crate) fn census_eids_acc<const TRACK_CLASSES: bool, const ESCALATE: bool>(
     start: &BigUint, count: u64, context: u64, budget: EvalBudget,
 ) -> ChunkAcc {
     let fast_nat_ok = context == 0 && fast_nat_budget_ok(budget);
@@ -194,7 +194,7 @@ pub(crate) fn census_eids_acc<const TRACK_CLASSES: bool>(
                     StreamOutcome::Fallback { target_eid, steps: extra } => {
                         let Ok(expr) = decode_eid_u64_fast(target_eid, 0) else { continue };
                         let rem = EvalBudget { max_steps: budget.max_steps.saturating_sub(extra), ..budget };
-                        record_eid_session_u64::<TRACK_CLASSES>(acc, session, &expr, 0, rem, extra, eid_u64);
+                        record_eid_session_u64::<TRACK_CLASSES, ESCALATE>(acc, session, &expr, 0, rem, extra, eid_u64);
                     }
                 }
             }
@@ -211,21 +211,21 @@ pub(crate) fn census_eids_acc<const TRACK_CLASSES: bool>(
                     continue;
                 }
                 let Ok(expr) = decode_eid_u64_fast(eid_u64, context) else { continue };
-                record_eid_session_u64::<TRACK_CLASSES>(acc, session, &expr, context, budget, 0, eid_u64);
+                record_eid_session_u64::<TRACK_CLASSES, ESCALATE>(acc, session, &expr, context, budget, 0, eid_u64);
             }
         } else {
             for offset in lo..hi {
                 let Some((expr, eid_big)) = next_eid_expr::<TRACK_CLASSES>(start, None, offset, context, fast_nat_ok, acc) else { continue };
-                record_eid_session_big::<TRACK_CLASSES, true, _>(acc, session, &expr, context, budget, eid_big, |e| encode_eid(e, context).ok());
+                record_eid_session_big::<TRACK_CLASSES, ESCALATE, _>(acc, session, &expr, context, budget, eid_big, |e| encode_eid(e, context).ok());
             }
         }
     })
 }
 
-pub(crate) fn census_eids_inner<const TRACK_CLASSES: bool>(
+pub(crate) fn census_eids_inner<const TRACK_CLASSES: bool, const ESCALATE: bool>(
     start: &BigUint, count: u64, context: u64, budget: EvalBudget,
 ) -> CensusReport {
-    let acc = census_eids_acc::<TRACK_CLASSES>(start, count, context, budget);
+    let acc = census_eids_acc::<TRACK_CLASSES, ESCALATE>(start, count, context, budget);
     if TRACK_CLASSES {
         acc.finalize(start.clone(), count, |nf| format_nf_eid(nf, context))
     } else {
@@ -299,7 +299,7 @@ pub(crate) fn census_fids_inner(start: &BigUint, count: u64, context: u64, budge
                     if expr.nodes.is_empty() { acc.node_limits += 1; continue; }
                     let Some(k) = expr.nodes[0].k.checked_add(hdr.arity) else { acc.node_limits += 1; continue };
                     expr.nodes[0].k = k;
-                    record_eid_session_u64::<true>(acc, session, &expr, context, budget, 0, fid_u64);
+                    record_eid_session_u64::<true, true>(acc, session, &expr, context, budget, 0, fid_u64);
                     continue;
                 }
                 if fid_header_exceeds_budget(hdr.arity, hdr.assigns, hdr.returns, budget) {
@@ -428,7 +428,7 @@ pub(crate) fn census_peid_slice_inner(
 ) -> Result<CensusReport, CodecError> {
     let slice = PidSlice::new(pids.to_vec())?;
     let ctx = slice.context();
-    let acc = census_eids_acc::<true>(start_eid, count, ctx, budget);
+    let acc = census_eids_acc::<true, true>(start_eid, count, ctx, budget);
     Ok(acc.finalize_mapped(
         start_eid.clone(),
         count,

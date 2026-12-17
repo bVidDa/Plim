@@ -2,8 +2,8 @@
 
 Versioned interoperability contract governing the machine-readable surfaces of **Pimp-PLIM `v0.6.0`** (GitHub / local repository: [`Plim`](https://github.com/bVidDa/Plim)), harmonized with **`limb-rpc-1`**:
 - **Persistent NDJSON RPC server:** `pimp rpc` (protocol `"pimp-rpc-1"` over `stdin`/`stdout`, **8 methods**, warm `EvalSession` with direct `eval_lid` and lazy warm `TreeProver`)
-- **One-shot CLI `--json`, formal proving & compilation commands:** consistent `--json` across CLI subcommands (including `pid-to-lid` and `peid-to-lid` with `--opt` and/or `--golf`, `census-eid --summary-only`, and `census-slice --pids`), `prove eid|lid|pid`, `compile-pid`, and `fid-to-lid`
-- **Canonical cross-engine identity:** exact frozen (`v0.1.0`) `EID` / `FID` / `PEID` / `PFID` bijections bridging [**Limb-TILC**](https://github.com/bVidDa/Limb) (`v1.0.2` — `LID` / BLC / warm `TreeProver` / `limb-arith`) and [**Blind-TIPL**](https://github.com/bVidDa/Blind) (`v3.0.2` — `PID` / `RegionIr` / `blind-core`)
+- **One-shot CLI `--json`, formal proving & compilation commands:** consistent `--json` across CLI subcommands (including `pid-to-lid` and `peid-to-lid` with `--opt` and/or `--golf`, `census-eid --summary-only --no-prove-open`, and `census-slice --pids`), `prove eid|lid|pid`, `compile-pid`, and `fid-to-lid`
+- **Canonical cross-engine identity:** exact frozen (`v0.1.0`) `EID` / `FID` / `PEID` / `PFID` bijections bridging [**Limb-TILC**](https://github.com/bVidDa/Limb) (`v1.1.0` — `LID` / BLC / warm `TreeProver` / `limb-arith`) and [**Blind-TIPL**](https://github.com/bVidDa/Blind) (`v3.1.0` — `PID` / `RegionIr` / `blind-core`)
 
 ---
 
@@ -192,6 +192,7 @@ Runs a parallel normal-form equivalence-class census over a contiguous ID range 
   - `count` (required int|str): number of IDs to evaluate
   - `context` (optional int|str, default `0`): binder depth (for `"eid"` / `"fid"`)
   - `summary_only` (optional bool, default `false`, for `"eid"` only): `O(1)`-RAM summary mode skipping class maps (`distinct_nf_eids = "0"`, `top_classes = []`, exact parity on all counters)
+  - `prove_open` (optional bool, default `true`, for `"eid"` only): when `false`, skips `TreeProver` escalation on budget-limited terms for multi-million-EID scan speed (`--no-prove-open`)
   - `pids` (required `[int|str]` for `"peid_slice"` only): strictly increasing positive Blind `PID`s (empty `[]` allowed)
   - `max_steps` / `steps` (optional int|str, default `5000`), `max_nodes` / `nodes` (optional int|str, default `8192`) — preserves the RC1 `null`-alias budget rule
 - **Result:** All counts serialized as exact base-10 strings (`non_terminating` is the formally certified subset of `cycles`, `non_terminating <= cycles`):

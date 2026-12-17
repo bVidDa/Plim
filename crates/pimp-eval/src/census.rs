@@ -305,13 +305,26 @@ where
 /// Run an exact census over `EID`s `[start, start + count)` (push-sieve, 64k seed, 0-open prover).
 #[must_use]
 pub fn census_eids(start: &BigUint, count: u64, context: u64, budget: EvalBudget) -> CensusReport {
-    census_eids_inner::<true>(start, count, context, budget)
+    census_eids_inner::<true, true>(start, count, context, budget)
 }
 
 /// Run an `O(1)`-RAM summary census over `EID`s `[start, start + count)` (skips class maps).
 #[must_use]
 pub fn census_eids_summary(start: &BigUint, count: u64, context: u64, budget: EvalBudget) -> CensusReport {
-    census_eids_inner::<false>(start, count, context, budget)
+    census_eids_inner::<false, true>(start, count, context, budget)
+}
+
+/// Run a configurable `EID` census over `[start, start + count)` toggling `summary_only` and `prove_open`.
+#[must_use]
+pub fn census_eids_opts(
+    start: &BigUint, count: u64, context: u64, budget: EvalBudget, summary_only: bool, prove_open: bool,
+) -> CensusReport {
+    match (summary_only, prove_open) {
+        (false, true) => census_eids_inner::<true, true>(start, count, context, budget),
+        (false, false) => census_eids_inner::<true, false>(start, count, context, budget),
+        (true, true) => census_eids_inner::<false, true>(start, count, context, budget),
+        (true, false) => census_eids_inner::<false, false>(start, count, context, budget),
+    }
 }
 
 /// Run a structural + normalization census over `FID`s `[start, start + count)`.
