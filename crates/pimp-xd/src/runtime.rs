@@ -120,7 +120,7 @@ fn prog_to_fast_plan(prog: &CompiledBlindProgram) -> FastBlindPlan {
 }
 
 fn sym_nat_to_biguint(sn: &SymNat, max_bits: u64) -> Option<BigUint> {
-    match sn { SymNat::Small(v) => Some(BigUint::from(*v)), SymNat::Big(b) => Some((**b).clone()), SymNat::Expr(_) => sn.to_biguint_bounded(max_bits) }
+    match sn { SymNat::Small(v) => Some(BigUint::from(*v)), SymNat::Big(b) => Some((**b).clone()), _ => sn.to_biguint_bounded(max_bits) }
 }
 
 fn single_val(formatted: String, nat_value: Option<BigUint>, steps: usize, status: EvalStatus) -> Vec<EvaluatedValue> {

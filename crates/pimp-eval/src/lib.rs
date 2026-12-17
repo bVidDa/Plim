@@ -7,12 +7,14 @@ pub mod blind_bridge;
 pub mod blind_fuse;
 pub mod census;
 pub mod dag;
+mod dag_fold;
 pub mod eval;
 pub mod limb_bridge;
 pub mod loop_fuse;
 pub mod prove_bridge;
 pub mod session;
 pub mod sym_nat;
+mod sym_nat_mod;
 pub mod term;
 
 pub use affine::{resolve_affine_u64, rule_count, AffineOutcome};
@@ -50,7 +52,7 @@ pub use prove_bridge::{
     prove_limb_nodes_with, GolfReport, ProveBackend, ProveReport, ProveVerdict,
 };
 pub use session::{EvalSession, SessionEvalResult};
-pub use sym_nat::{SymExpr, SymNat, SymOp};
+pub use sym_nat::{SymExpr, SymNat, SymOp, SymTetrate};
 pub use term::Term;
 
 #[cfg(test)]

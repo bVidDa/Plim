@@ -225,6 +225,7 @@ dependencies = [
  "num-traits",
  "pimp-codec",
  "rayon",
+ "rustc-hash",
 ]
 
 [[package]]
