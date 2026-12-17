@@ -80,8 +80,8 @@ jobs:
       - name: Check wasm32-unknown-unknown target
         run: cargo check -p pimp-codec -p pimp-eval -p pimp-xd --target wasm32-unknown-unknown
 
-      - name: Run Rust workspace tests
-        run: cargo test --workspace
+      - name: Run Rust workspace tests (fast-test)
+        run: cargo test --profile fast-test --workspace
 
       - name: Run Python oracle self-test
         run: python3 python/pimp/oracle.py

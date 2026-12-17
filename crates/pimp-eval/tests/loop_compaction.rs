@@ -1,4 +1,4 @@
-//! Integration tests for Pimp-PLIM v0.6.0 loop width compaction, Blind v3.0.2 passes,
+//! Integration tests for Pimp-PLIM v0.6.0 loop width compaction, Blind v3.1.0 passes,
 //! `EvalSession` `ExpandLimit` symbolic escalation, `pool.prove_never`, and `church_blind`.
 
 use blind_codec::{encode as blind_encode, Limits as BlindLimits, Node as BNode, Row};

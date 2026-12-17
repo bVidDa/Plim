@@ -142,7 +142,7 @@ To iterate a Blind machine $P_i$ without stepping through Pimp's $\lambda$-evalu
 
 ---
 
-## 5. Unified `.xd` Surface Language (`v0.5.2`)
+## 5. Unified `.xd` Surface Language (`v0.6.0`)
 
 A single `.xd` file freely mixes Blind TIPL `program` blocks, Pimp `function` definitions (including unified `loop` control flow), `$global` definitions, `import` statements, and `eval` queries inside one shared `$`-prefixed top-level symbol namespace (duplicate `$`-names are rejected).
 
@@ -218,9 +218,9 @@ Key compiler invariants (`pimp-xd::loop_compile`):
 
 ---
 
-## 6. `XdSession` 3-Tier Fast Dispatch, Multi-Call Loop Fusion & Unified Prover (`v0.5.2`)
+## 6. `XdSession` 3-Tier Fast Dispatch, Multi-Call Loop Fusion & Unified Prover (`v0.6.0`)
 
-In `Pimp-PLIM v0.5.2`, `XdSession` (`pimp-xd::runtime`) maintains a single persistent `Blind::Pool`, a warm `EvalSession` (`Limb::Engine` + `DagEngine` + lazy warm `TreeProver`, including the direct `EvalSession::eval_lid` fast path with zero `LID <-> EID` roundtrip and direct `limb-arith` affine shortcuts), cached `RegionIr`s (`ir_by_pid`), and pre-compiled zero-closure `FastBlindPlan`s (`pimp-eval::blind_fuse` + `pimp-eval::loop_fuse`) for every fusible `$function` (including multi-call `for`, `for..while`, and unbounded `while` loops), routing every evaluation through a deterministic **3-tier dispatch pipeline**:
+In `Pimp-PLIM v0.6.0`, `XdSession` (`pimp-xd::runtime`) maintains a single persistent `Blind::Pool`, a warm `EvalSession` (`Limb::Engine` + `DagEngine` + lazy warm `TreeProver`, including the direct `EvalSession::eval_lid` fast path with zero `LID <-> EID` roundtrip and direct `limb-arith` affine shortcuts), cached `RegionIr`s (`ir_by_pid`), and pre-compiled zero-closure `FastBlindPlan`s (`pimp-eval::blind_fuse` + `pimp-eval::loop_fuse`) for every fusible `$function` (including multi-call `for`, `for..while`, and unbounded `while` loops), routing every evaluation through a deterministic **3-tier dispatch pipeline**:
 
 ```text
   .xd source ──▶ parse + compile ──▶ XdSession (warm EvalSession + persistent Pool + FastBlindPlan cache)

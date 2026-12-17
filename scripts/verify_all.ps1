@@ -4,7 +4,7 @@
 .DESCRIPTION
   Windows PowerShell 5.1 compatible end-to-end verification script:
     1. Zero-float audit (`f32`/`f64` count == 0 across `crates/` and `python/`)
-    2. `cargo test --workspace` (speed_parity, rpc, v06_cli, demos, cross_oracle, differential & all unit tests)
+    2. `cargo test --profile fast-test --workspace` (speed_parity, rpc, v06_cli, demos, cross_oracle, differential & all unit tests)
     3. `cargo clippy --workspace --all-targets -- -D warnings`
     4. `cargo check -p pimp-codec -p pimp-eval -p pimp-xd --target wasm32-unknown-unknown`
     5. `python python/pimp/oracle.py`
@@ -76,12 +76,12 @@ try {
     Pass-Step 1 $StepName $StepTimer
 
     # ----------------------------------------------------------------------
-    # Step 2: cargo test --workspace
+    # Step 2: cargo test --profile fast-test --workspace
     # ----------------------------------------------------------------------
-    $StepName = "cargo test --workspace"
+    $StepName = "cargo test --profile fast-test --workspace"
     $StepTimer = [System.Diagnostics.Stopwatch]::StartNew()
     Write-Banner "RUN " "Step 2/$StepCount`: $StepName"
-    & cargo test --workspace
+    & cargo test --profile fast-test --workspace
     if ($LASTEXITCODE -ne 0) {
         Fail-Step 2 $StepName $StepTimer "cargo test exited with code $LASTEXITCODE"
     }
@@ -130,13 +130,13 @@ try {
     $StepTimer = [System.Diagnostics.Stopwatch]::StartNew()
     Write-Banner "RUN " "Step 6/$StepCount`: $StepName"
 
-    & cargo build -p pimp-cli
+    & cargo build --profile fast-test -p pimp-cli
     if ($LASTEXITCODE -ne 0) {
         Fail-Step 6 $StepName $StepTimer "cargo build -p pimp-cli exited with code $LASTEXITCODE"
     }
     $IsWin = ($env:OS -eq "Windows_NT") -or ($PSVersionTable.Platform -eq "Win32NT")
     $PimpExeName = if ($IsWin) { "pimp.exe" } else { "pimp" }
-    $PimpExe = Join-Path (Join-Path (Join-Path $RepoRoot "target") "debug") $PimpExeName
+    $PimpExe = Join-Path (Join-Path (Join-Path $RepoRoot "target") "fast-test") $PimpExeName
     if (-not (Test-Path -LiteralPath $PimpExe)) {
         Fail-Step 6 $StepName $StepTimer "Compiled CLI binary not found at $PimpExe"
     }
@@ -296,7 +296,8 @@ print(f"  Differential cross-check passed: EID/FID/PEID/PFID 0..50 ({checked}/{c
     $StepTimer = [System.Diagnostics.Stopwatch]::StartNew()
     Write-Banner "RUN " "Step 7/$StepCount`: $StepName"
     $LeanScript = Join-Path $PSScriptRoot "verify_lean.ps1"
-    & powershell -NoProfile -ExecutionPolicy Bypass -File $LeanScript
+    $PsExe = if ($IsWin) { "powershell" } else { "pwsh" }
+    & $PsExe -NoProfile -ExecutionPolicy Bypass -File $LeanScript
     if ($LASTEXITCODE -ne 0) {
         Fail-Step 7 $StepName $StepTimer "verify_lean.ps1 exited with code $LASTEXITCODE"
     }

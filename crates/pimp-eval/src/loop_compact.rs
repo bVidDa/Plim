@@ -1,4 +1,4 @@
-//! Width-reduction & TIPL compaction passes (Passes 1–5 + `Blind v3.0.2` post-compaction).
+//! Width-reduction & TIPL compaction passes (Passes 1–5 + `Blind v3.1.0` post-compaction).
 //! Zero floats (`0` floats). `wasm32`-clean.
 
 use crate::blind_fuse::{canonicalize_nodes, map_nodes, map_row, mentions_var, row_vars};
@@ -390,7 +390,7 @@ pub(crate) fn compact_loop_nodes(nodes: &mut Vec<BNode>, boundary_live: &HashSet
     elim_dead_ops(nodes, &mz3);
 }
 
-// --- Blind v3.0.2 Post-Compaction Pipeline ---
+// --- Blind v3.1.0 Post-Compaction Pipeline ---
 pub(crate) struct CompactedPlan {
     pub ir: Arc<RegionIr>, pub nodes: Vec<BNode>, pub params: Vec<Option<usize>>,
     pub consts: Vec<(usize, Nat)>, pub stop_var: Option<usize>, pub outputs: Vec<usize>,

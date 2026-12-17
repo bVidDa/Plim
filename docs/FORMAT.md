@@ -1,6 +1,6 @@
-# Format Specification (`Pimp-PLIM v0.5.2` — `eid-v1`, `fid-v1`, `peid-v1`, `pfid-v1`)
+# Format Specification (`Pimp-PLIM v0.6.0` — `eid-v1`, `fid-v1`, `peid-v1`, `pfid-v1`)
 
-- **Release Version:** `Pimp-PLIM v0.5.2` (GitHub / local repository: [`Plim`](https://github.com/bVidDa/Plim); codec bijections `eid-v1`, `fid-v1`, `peid-v1`, `pfid-v1` remain frozen at `v0.1.0` with zero breaking changes)
+- **Release Version:** `Pimp-PLIM v0.6.0` (GitHub / local repository: [`Plim`](https://github.com/bVidDa/Plim); codec bijections `eid-v1`, `fid-v1`, `peid-v1`, `pfid-v1` remain frozen at `v0.1.0` with zero breaking changes)
 - **Expression Format Identifier:** `"eid-v1"`
 - **Function Format Identifier:** `"fid-v1"`
 - **Bridged Expression Format Identifier:** `"peid-v1"`
@@ -117,7 +117,7 @@ Encoding is the exact right-to-left reverse of the affine steps above. Starting 
 - **Closed-Form `Nat` Law (`context = 0`):** $\text{encode\_eid}(\mathsf{Nat}(c), 0) = 3c + 2$ for every $c \in \mathbb{N}$.
 - **Affine Progression Theorem:** Because every non-terminal decision composes affine maps $x \mapsto m x + r$, any partial expression context $F[\square]$ whose sole remaining hole $\square$ sits at the rightmost (terminal) position satisfies:
   $$\text{encode\_eid}(F[T]) = a + b \cdot \text{encode\_eid}_{d_{\square}}(T)$$
-  with exact positive stride $b$ and offset $a$ determined solely by $F$. In `Pimp-PLIM v0.5.2`, `crates/pimp-eval/src/affine.rs` exploits this theorem via **94 pure-$\beta$ (zero-$\eta$) affine progression rules** (e.g., `36*q + 1` $\leftrightarrow$ `I T`, `18*q + 7` $\leftrightarrow$ `0 T`, `72*q + 33` $\leftrightarrow$ `λv0. 0 T`, formally proved in `Pimp.Affine`) to resolve `68.93%` of `0..100,000` with zero AST decode and zero evaluation.
+  with exact positive stride $b$ and offset $a$ determined solely by $F$. In `Pimp-PLIM v0.6.0`, `crates/pimp-eval/src/affine.rs` exploits this theorem via **94 pure-$\beta$ (zero-$\eta$) affine progression rules** (e.g., `36*q + 1` $\leftrightarrow$ `I T`, `18*q + 7` $\leftrightarrow$ `0 T`, `72*q + 33` $\leftrightarrow$ `λv0. 0 T`, formally proved in `Pimp.Affine`) to resolve `68.93%` of `0..100,000` with zero AST decode and zero evaluation.
 
 ---
 

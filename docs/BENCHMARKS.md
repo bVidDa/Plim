@@ -18,7 +18,7 @@ cargo build --release -p pimp-cli
 
 ---
 
-## Summary Table (`Pimp-PLIM v0.5.2`)
+## Summary Table (`Pimp-PLIM v0.6.0`)
 
 | Demonstration | Command | Key Workload | Key Measured Result | Wall Time |
 |---|---|---|---|---:|
