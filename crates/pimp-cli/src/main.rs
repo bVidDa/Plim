@@ -1,18 +1,19 @@
-//! Command-line interface for Pimp-PLIM (`v0.5.2`).
+//! Command-line interface for Pimp-PLIM (`v0.6.0`).
 
 mod cmd_prove;
 mod cmd_rpc;
 mod json;
+mod rpc_format;
 
 use json::to_json_string;
 use num_bigint::BigUint;
 use pimp_codec::{
     decode_eid, decode_fid, decode_peid, decode_pfid, eid_to_lid, encode_eid, format_bridged_expr,
-    format_bridged_func, format_expr, format_func, lid_to_eid, NatToLimb,
+    format_bridged_func, format_expr, format_func, lid_to_eid, NatToLimb, PidSlice,
 };
 use pimp_eval::{
-    census_eids, census_fids, census_peids, eval_lid_symbolic, CensusReport, EvalBudget,
-    EvalSession, EvalStatus,
+    census_eids, census_eids_summary, census_fids, census_peid_slice, census_peids,
+    eval_lid_symbolic, CensusReport, EvalBudget, EvalSession, EvalStatus,
 };
 use pimp_xd::{load_script_with_imports, run_script_file, RunOptions, Script, Stmt, XdSession};
 use std::env;
@@ -30,8 +31,8 @@ pub(crate) fn usage() -> ! {
            pimp decode-pfid <N>\n\
            pimp eid-to-lid <N> [max_nat=256]\n\
            pimp lid-to-eid <N>\n\
-           pimp pid-to-lid <PID> [--golf] [--metric nodes|blc|rank] [--max-steps N] [--max-nodes N] [--au] [--json]\n\
-           pimp peid-to-lid <PEID> [max_nat=256] [--golf] [--metric nodes|blc|rank] [--max-steps N] [--max-nodes N] [--au] [--json]\n\
+           pimp pid-to-lid <PID> [--opt] [--golf] [--metric nodes|blc|rank] [--max-steps N] [--max-nodes N] [--au] [--json]\n\
+           pimp peid-to-lid <PEID> [max_nat=256] [--opt] [--golf] [--metric nodes|blc|rank] [--max-steps N] [--max-nodes N] [--au] [--json]\n\
            pimp fid-to-lid <FID> [max_nat=256]\n\
            pimp compile-pid <script.xd> <$name>\n\
            pimp symbolic-lid <N>\n\
@@ -39,9 +40,10 @@ pub(crate) fn usage() -> ! {
            pimp prove lid <N> [--deep] [--json]\n\
            pimp prove pid <PID> <init0,init1,...> <stop_var> [horizon=1000000000] [--json]\n\
            pimp eval-eid <N> [max_steps=20000] [--json]\n\
-           pimp census-eid <START> <COUNT> [max_steps=5000] [--json]\n\
+           pimp census-eid <START> <COUNT> [max_steps=5000] [--summary-only] [--json]\n\
            pimp census-fid <START> <COUNT> [max_steps=5000] [--json]\n\
            pimp census-peid <START> <COUNT> [max_steps=5000] [--json]\n\
+           pimp census-slice --pids <P0,P1,...> <START_EID> <COUNT> [max_steps=5000] [--json]\n\
            pimp run <script.xd> [--ids] [--stats] [--no-limb] [--json]\n\
            pimp rpc",
         env!("CARGO_PKG_VERSION")
@@ -65,12 +67,13 @@ fn opt_id(v: &Option<BigUint>) -> String {
 
 fn print_census(label: &str, rep: &CensusReport) {
     println!(
-        "{label} [{} .. {}):\n  normal_forms       = {} / {}\n  cycles             = {}\n  direct_nat_nf      = {}\n  church_nat_read    = {}\n  distinct_nf_eids   = {}\n  step_limits        = {}\n  node_limits        = {}\n  expand_limits      = {}\n  max_steps_seen     = {}",
+        "{label} [{} .. {}):\n  normal_forms       = {} / {}\n  cycles             = {}\n  non_terminating    = {}\n  direct_nat_nf      = {}\n  church_nat_read    = {}\n  distinct_nf_eids   = {}\n  step_limits        = {}\n  node_limits        = {}\n  expand_limits      = {}\n  max_steps_seen     = {}",
         rep.start,
         &rep.start + BigUint::from(rep.count),
         rep.normal_forms,
         rep.count,
         rep.cycles,
+        rep.non_terminating,
         rep.direct_nat_nf,
         rep.church_nat_readable,
         rep.distinct_nf_eids,
@@ -109,7 +112,7 @@ fn cmd_run(args: &[String]) {
     let report = run_script_file(Path::new(path), opts)
         .unwrap_or_else(|e| die(&format!("runtime error: {e}")));
     if json_out {
-        println!("{}", to_json_string(&cmd_rpc::run_report_json(&report.symbols, &report.outputs)));
+        println!("{}", to_json_string(&rpc_format::run_report_json(&report.symbols, &report.outputs)));
         return;
     }
     if show_ids {
@@ -165,7 +168,7 @@ fn cmd_eval_eid(args: &[String]) {
     let budget = EvalBudget { max_steps, ..EvalBudget::default() };
     let mut session = EvalSession::new(budget);
     if json_out {
-        match cmd_rpc::eval_eid_json(&mut session, &n, 0, budget) {
+        match rpc_format::eval_eid_json(&mut session, &n, 0, budget) {
             Ok(val) => println!("{}", to_json_string(&val)),
             Err(e) => die(&format!("eval error: {e}")),
         }
@@ -173,7 +176,7 @@ fn cmd_eval_eid(args: &[String]) {
     }
     let res = session.eval_eid_fast(&n, 0, budget).unwrap_or_else(|e| die(&format!("eval error: {e}")));
     println!("eid    = {n}");
-    println!("status = {} (steps={})", cmd_rpc::status_name(res.status, res.is_cycle), res.steps);
+    println!("status = {} (steps={})", rpc_format::status_name(res.status, res.is_cycle), res.steps);
     if res.status == EvalStatus::NormalForm && !res.is_cycle {
         if let Some(nf_expr) = &res.expr {
             if let Ok(nf_eid) = encode_eid(nf_expr, 0) {
@@ -198,8 +201,20 @@ fn cmd_eval_eid(args: &[String]) {
 }
 
 fn cmd_census(args: &[String]) {
-    let json_out = args[1..].iter().any(|a| a == "--json");
-    let pos: Vec<&str> = args[1..].iter().filter(|a| *a != "--json").map(String::as_str).collect();
+    let mut json_out = false;
+    let mut summary_only = false;
+    let mut pos = Vec::new();
+    for arg in &args[1..] {
+        match arg.as_str() {
+            "--json" => json_out = true,
+            "--summary-only" => summary_only = true,
+            other if other.starts_with("--") => die(&format!("unknown flag: {other}")),
+            other => pos.push(other),
+        }
+    }
+    if summary_only && args[0] != "census-eid" {
+        die("--summary-only is only supported on census-eid");
+    }
     if pos.len() < 2 {
         usage();
     }
@@ -208,14 +223,68 @@ fn cmd_census(args: &[String]) {
     let max_steps: usize = pos.get(2).and_then(|s| s.parse().ok()).unwrap_or(5_000);
     let budget = EvalBudget { max_steps, ..EvalBudget::default() };
     let (kind, rep) = match args[0].as_str() {
+        "census-eid" if summary_only => ("eid", census_eids_summary(&start, count, 0, budget)),
         "census-eid" => ("eid", census_eids(&start, count, 0, budget)),
         "census-fid" => ("fid", census_fids(&start, count, 0, budget)),
         _ => ("peid", census_peids(&start, count, budget)),
     };
     if json_out {
-        println!("{}", to_json_string(&cmd_rpc::census_report_json(kind, &rep)));
+        println!("{}", to_json_string(&rpc_format::census_report_json(kind, &rep)));
     } else {
         print_census(&args[0], &rep);
+    }
+}
+
+fn cmd_census_slice(args: &[String]) {
+    let mut json_out = false;
+    let mut raw_pids: Option<&str> = None;
+    let mut pos = Vec::new();
+    let tail = &args[1..];
+    let mut i = 0;
+    while i < tail.len() {
+        match tail[i].as_str() {
+            "--json" => json_out = true,
+            "--pids" => {
+                i += 1;
+                let val = tail.get(i).unwrap_or_else(|| die("missing value after --pids"));
+                raw_pids = Some(val.as_str());
+            }
+            arg if arg.starts_with("--pids=") => {
+                raw_pids = Some(&arg["--pids=".len()..]);
+            }
+            arg if arg.starts_with("--") => die(&format!("unknown flag: {arg}")),
+            arg => pos.push(arg),
+        }
+        i += 1;
+    }
+    let Some(raw_pids) = raw_pids else { usage() };
+    if pos.len() < 2 {
+        usage();
+    }
+    let pids: Vec<BigUint> = if raw_pids.is_empty() {
+        Vec::new()
+    } else {
+        raw_pids.split(',').map(|s| parse_big(s.trim())).collect()
+    };
+    let slice = PidSlice::new(pids).unwrap_or_else(|e| die(&format!("invalid --pids: {e}")));
+    let start = parse_big(pos[0]);
+    let count: u64 = pos[1].parse().unwrap_or_else(|_| usage());
+    let max_steps: usize = pos.get(2).and_then(|s| s.parse().ok()).unwrap_or(5_000);
+    let budget = EvalBudget { max_steps, ..EvalBudget::default() };
+    let rep = census_peid_slice(slice.pids(), &start, count, budget)
+        .unwrap_or_else(|e| die(&format!("census-slice error: {e}")));
+    if json_out {
+        println!("{}", to_json_string(&rpc_format::census_slice_report_json(&slice, &rep)));
+    } else {
+        let pids_str = slice.pids().iter().map(ToString::to_string).collect::<Vec<_>>().join(",");
+        println!(
+            "slice pids=[{pids_str}] offset={} shift={} stride={} first_peid={}",
+            slice.offset(),
+            slice.shift(),
+            slice.stride(),
+            slice.peid_of_eid(&start),
+        );
+        print_census("census-slice", &rep);
     }
 }
 
@@ -305,7 +374,7 @@ fn main() {
             if args.len() < 2 { usage(); }
             let n = parse_big(&args[1]);
             let max_nat: u64 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(256);
-            let lid = cmd_rpc::fid_to_lid_big(&n, max_nat)
+            let lid = rpc_format::fid_to_lid_big(&n, max_nat)
                 .unwrap_or_else(|e| die(&format!("conversion error: {e}")));
             println!("FID({n}) -> LID({lid})");
         }
@@ -326,6 +395,7 @@ fn main() {
         }
         "eval-eid" => cmd_eval_eid(&args),
         "census-eid" | "census-fid" | "census-peid" => cmd_census(&args),
+        "census-slice" => cmd_census_slice(&args),
         "run" => cmd_run(&args),
         _ => usage(),
     }

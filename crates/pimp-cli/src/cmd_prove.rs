@@ -1,13 +1,13 @@
 //! Unified formal prover (`pimp prove`) and certified β-compression (`--golf`) CLI commands
 //! plus shared JSON serializers for `pimp-rpc-1`. Zero floats.
 
-use crate::cmd_rpc;
 use crate::json::{to_json_string, JsonValue};
+use crate::rpc_format::{compile_pid_to_limb_with, pid_limb_info_json};
 use crate::{die, parse_big, usage};
 use num_bigint::BigUint;
-use pimp_codec::{decode_peid, peid_to_lid, NatToLimb};
+use pimp_codec::{decode_peid, peid_to_lid_with, NatToLimb, PidCompileOpts};
 use pimp_eval::{
-    default_pool, golf_peid_with, golf_pid_with, prove_blind_stop, prove_eid, prove_lid,
+    default_pool, golf_peid_with_opts, golf_pid_with_opts, prove_blind_stop, prove_eid, prove_lid,
     GolfConfig, GolfMetric, GolfReport, ProveBackend, ProveReport, ProveVerdict,
 };
 
@@ -122,6 +122,7 @@ fn parse_csv_bigs(raw: &str) -> Vec<BigUint> {
 
 struct GolfFlags<'a> {
     pos: Vec<&'a str>,
+    opt: bool,
     golf: bool,
     config: GolfConfig,
     json_out: bool,
@@ -133,12 +134,14 @@ fn parse_usize_flag(flag: &str, raw: &str) -> usize {
 
 fn parse_golf_flags(tail: &[String]) -> GolfFlags<'_> {
     let mut pos = Vec::new();
+    let mut opt = false;
     let mut golf = false;
     let mut config = GolfConfig { metric: GolfMetric::Nodes, ..GolfConfig::default() };
     let mut json_out = false;
     let mut i = 0;
     while i < tail.len() {
         match tail[i].as_str() {
+            "--opt" => opt = true,
             "--golf" => golf = true,
             "--json" => json_out = true,
             "--au" => config.enable_au = true,
@@ -179,7 +182,7 @@ fn parse_golf_flags(tail: &[String]) -> GolfFlags<'_> {
         }
         i += 1;
     }
-    GolfFlags { pos, golf, config, json_out }
+    GolfFlags { pos, opt, golf, config, json_out }
 }
 
 /// CLI handler for `pimp prove eid|lid|pid ...`.
@@ -237,16 +240,17 @@ pub fn cmd_prove(args: &[String]) {
     }
 }
 
-/// CLI handler for `pimp pid-to-lid <PID> [--golf] [--metric nodes|blc|rank] [--max-steps N] [--max-nodes N] [--au] [--json]`.
+/// CLI handler for `pimp pid-to-lid <PID> [--opt] [--golf] [--metric nodes|blc|rank] [--max-steps N] [--max-nodes N] [--au] [--json]`.
 pub fn cmd_pid_to_lid(args: &[String]) {
     let flags = parse_golf_flags(&args[1..]);
     let Some(raw_pid) = flags.pos.first() else { usage() };
     let pid = parse_big(raw_pid);
+    let compile_opts = PidCompileOpts { optimize: flags.opt };
     if !flags.golf {
-        let info = cmd_rpc::compile_pid_to_limb(&pid)
+        let info = compile_pid_to_limb_with(&pid, compile_opts)
             .unwrap_or_else(|e| die(&format!("compile error: {e}")));
         if flags.json_out {
-            println!("{}", to_json_string(&cmd_rpc::pid_limb_info_json(&pid, &info)));
+            println!("{}", to_json_string(&pid_limb_info_json(&pid, &info)));
             return;
         }
         println!("PID({pid}):");
@@ -257,7 +261,7 @@ pub fn cmd_pid_to_lid(args: &[String]) {
         println!("  lam   = {}", info.lam);
         return;
     }
-    let rep = golf_pid_with(&pid, &flags.config)
+    let rep = golf_pid_with_opts(&pid, &flags.config, compile_opts)
         .unwrap_or_else(|e| die(&format!("golf error: {e}")))
         .unwrap_or_else(|| die(&format!("golf returned no result for PID({pid})")));
     if flags.json_out {
@@ -267,15 +271,16 @@ pub fn cmd_pid_to_lid(args: &[String]) {
     }
 }
 
-/// CLI handler for `pimp peid-to-lid <PEID> [max_nat=256] [--golf] [--metric nodes|blc|rank] [--max-steps N] [--max-nodes N] [--au] [--json]`.
+/// CLI handler for `pimp peid-to-lid <PEID> [max_nat=256] [--opt] [--golf] [--metric nodes|blc|rank] [--max-steps N] [--max-nodes N] [--au] [--json]`.
 pub fn cmd_peid_to_lid(args: &[String]) {
     let flags = parse_golf_flags(&args[1..]);
     let Some(raw_peid) = flags.pos.first() else { usage() };
     let n = parse_big(raw_peid);
     let max_nat: u64 = flags.pos.get(1).and_then(|s| s.parse().ok()).unwrap_or(256);
     let be = decode_peid(&n).unwrap_or_else(|e| die(&format!("decode error: {e}")));
+    let compile_opts = PidCompileOpts { optimize: flags.opt };
     if !flags.golf {
-        let rank = peid_to_lid(&be, &mut NatToLimb::Unfold { max_nat })
+        let rank = peid_to_lid_with(&be, &mut NatToLimb::Unfold { max_nat }, compile_opts)
             .unwrap_or_else(|e| die(&format!("conversion error: {e}")));
         let lid = rank.to_biguint();
         if flags.json_out {
@@ -290,7 +295,7 @@ pub fn cmd_peid_to_lid(args: &[String]) {
         println!("PEID({n}) -> LID({lid})");
         return;
     }
-    let rep = golf_peid_with(&be, max_nat, &flags.config)
+    let rep = golf_peid_with_opts(&be, max_nat, &flags.config, compile_opts)
         .unwrap_or_else(|e| die(&format!("golf error: {e}")))
         .unwrap_or_else(|| die(&format!("golf returned no result for PEID({n})")));
     if flags.json_out {
@@ -314,16 +319,16 @@ mod tests {
     }
 
     #[test]
-    fn parse_golf_flags_accepts_budgets_and_au() {
+    fn parse_golf_flags_accepts_budgets_opt_and_au() {
         let args: Vec<String> = [
-            "19", "--golf", "--metric", "rank", "--max-steps", "128", "--nodes=2048", "--au", "--json",
+            "19", "--opt", "--golf", "--metric", "rank", "--max-steps", "128", "--nodes=2048", "--au", "--json",
         ]
         .into_iter()
         .map(str::to_owned)
         .collect();
         let f = parse_golf_flags(&args);
         assert_eq!(f.pos, vec!["19"]);
-        assert!(f.golf && f.json_out && f.config.enable_au);
+        assert!(f.opt && f.golf && f.json_out && f.config.enable_au);
         assert_eq!(f.config.metric, GolfMetric::Lid);
         assert_eq!((f.config.max_steps, f.config.max_nodes), (128, 2048));
     }

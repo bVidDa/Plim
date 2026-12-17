@@ -5,6 +5,27 @@ The four canonical bijections (`eid-v1`, `fid-v1`, `peid-v1`, `pfid-v1`) have re
 
 ---
 
+## [0.6.0] - 2026-12-17
+
+### Added
+- **Block 1 — `FastDag`, `SymNat::Tetrate`, `O(1)` `pred`/`sub` & Codec Fast Paths:**
+  - Zero-alloc `u64` `encode_eid_u64` / `decode_eid_u64_fast` (`crates/pimp-codec/src/eid_u64.rs`), `O(1)` non-OOM `peek_fid_u64` / `peek_peid_u64` / `peek_peid_eid_u64` for `2^r - 1` edge cases, and exact fixed-PID affine slice `PidSlice` (`crates/pimp-codec/src/slice.rs`).
+  - `SymNat::Tetrate` + `SymOp::Sub` (`sym_nat.rs`) and DAG-memoized non-coprime Euler totient modular arithmetic (`sym_nat_mod.rs`, thread-local `PHI_CACHE`, `wasm32`-clean).
+  - `FastDag` (`dag.rs`, `dag_fold.rs`) backed by `rustc-hash` (`FxHashMap`), flat `Vec<CacheEntry>` caches, `DagNode::DropLam`, `O(1)` Church tetration, Kleene `pred`, whole-`Pred` `sub(A, B)`, and CPS pair-shift folding, plus `Repeat(k, Lam)` soundness fixes and pure-$\beta$ zero-$\eta$ `λv0. m v0` folding.
+- **Block 2 — `0` Open in `1M` EIDs, Push-Sieve Census, `--summary-only` & `census-slice`:**
+  - Auto-derived exception-free 1-step structural affine rules, `16,384`-slot pure-addition push-sieve, streaming `u64` compositional fast path, and lazy `65,536`-entry 16-byte `SeedEntry` table (`affine_stream.rs`, `census_fast.rs`).
+  - `0`-open prover escalation (`session_prove.rs` with `balanced_binary_node_guard` and `decode_church`), reducing `EID 0..1,000,000` to **`0` open** (`999,752` normal forms, `248` cycles including `10` formally certified `non_terminating`, `0` limits) in **`380 ms`** full (`~2.63M EIDs/s`) and **`195 ms`** `--summary-only` (`~5.12M EIDs/s`, `O(1)` RAM).
+  - Added `CensusReport::non_terminating` (certified subset of `cycles`), `census_eids_summary` (`--summary-only` / RPC `summary_only`), and `census_peid_slice` (`pimp census-slice --pids ...` / RPC `census` `kind: "peid_slice"`).
+- **Block 3 — Loop Width Compaction, Nested/`if` Loops, Native `church_blind` & `pid_compile --opt`:**
+  - 5-pass loop width compaction + `Blind v3.0.2` post-compaction (`loop_compact.rs`, `loop_fuse.rs`): `$fib_add_loop` shrinks from `7` to **`3` registers** (`3` ops) and Euclidean `$gcd` shrinks from `17` to **`9` registers** (`18` ops).
+  - Nested `loop` and 1-tick `if` (`for (1) while (cond)`) fusion (`loop_nested.rs`, up to depth `4`), surgical Tier-0B loop-call dispatch (`runtime_helpers.rs`), native pure-$\beta$ `church_blind` evaluator (`crates/pimp-eval/src/church_blind/`), `ExpandLimit` symbolic escalation (`eval_closed_symbol_with_engine`), and cached `PhaseAtlas` `pool.prove_never`.
+  - Pure-$\beta$ (zero-$\eta$) `pid_compile --opt` (`pid_compile_opt.rs`, `bridged_compile.rs`, CLI `--opt`, RPC `compile_pid` `"opt": bool`, composable with `--golf`): `PID 19` drops `17 -> 9` packed nodes (`63 -> 37` BLC bits), `PID 640` (`$sub`) drops `45 -> 35` nodes, while keeping default (`opt = false`) byte-for-byte identical.
+  - Extracted shared JSON formatters into `crates/pimp-cli/src/rpc_format.rs` and added `crates/pimp-cli/tests/v06_cli.rs`.
+- **Block 4 — Lean `4.37.0` Proof Expansion (`13` Modules / `124` Audited Theorems):**
+  - Added `Pimp.SymNat`, `Pimp.LoopFuse`, `Pimp.DagFusion`, and `Pimp.Interop` and extended `Affine`, `Eid`, `Peid`, `PidCompile`, and `Audit` (`9 -> 13` modules, `71 -> 124` audited theorems, `0` `sorry`, `0` custom axioms, `0` Mathlib).
+
+---
+
 ## [0.5.2] - 2026-12-17
 
 ### Changed
