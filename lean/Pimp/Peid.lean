@@ -182,4 +182,90 @@ theorem encodePfidHeader_decodePfidHeader (pfid : Nat) :
           dsimp only
           rw [hf, hp]
 
+/-! ## v0.6.0 Exact `peid` / `pfid` Affine Slice & Power-of-Two Stride Laws -/
+
+/-- Power-of-two exponent of the delta-gap layer `encodeGaps prev pids`. -/
+def pidGapsStrideExp (prev : Nat) : List Nat → Nat
+  | [] => 0
+  | x :: xs => (2 * ilog2 ((x - prev - 1) + 1) + 1) + pidGapsStrideExp x xs
+
+/-- Exact power-of-two exponent of the full PID-table layer `encodePidTable pids`. -/
+def pidTableStrideExp (pids : List Nat) : Nat :=
+  (2 * ilog2 (pids.length + 1) + 1) + pidGapsStrideExp 0 pids
+
+/-- Exact affine stride of `encodeGaps prev pids`. -/
+def pidGapsStride (prev : Nat) : List Nat → Nat
+  | [] => 1
+  | x :: xs => 2 ^ (2 * ilog2 ((x - prev - 1) + 1) + 1) * pidGapsStride x xs
+
+/-- Exact affine stride of `encodePidTable pids`. -/
+def pidTableStride (pids : List Nat) : Nat :=
+  2 ^ (2 * ilog2 (pids.length + 1) + 1) * pidGapsStride 0 pids
+
+/-- Exact affine stride of a `pfid` header `(pids, k, s, m - 1)`. -/
+def pfidHeaderStride (pids : List Nat) (k s m1 : Nat) : Nat :=
+  pidTableStride pids *
+    (2 ^ (2 * ilog2 (k + 1) + 1) *
+      (2 ^ (2 * ilog2 (s + 1) + 1) * 2 ^ (2 * ilog2 (m1 + 1) + 1)))
+
+private theorem encodeGaps_affine :
+    ∀ (pids : List Nat) (prev body : Nat),
+      encodeGaps prev pids body = encodeGaps prev pids 0 + pidGapsStride prev pids * body
+  | [], _, body => by simp [encodeGaps, pidGapsStride]
+  | x :: xs, prev, body => by
+      simp only [encodeGaps, pidGapsStride]
+      rw [encodeGaps_affine xs x body]
+      rw [gammaEncode_affine (x - prev - 1) (encodeGaps x xs 0 + pidGapsStride x xs * body)]
+      rw [gammaEncode_affine (x - prev - 1) (encodeGaps x xs 0)]
+      rw [Nat.mul_add, Nat.mul_assoc]
+      omega
+
+private theorem pidGapsStride_eq_pow2 :
+    ∀ (pids : List Nat) (prev : Nat),
+      pidGapsStride prev pids = 2 ^ pidGapsStrideExp prev pids
+  | [], _ => by simp [pidGapsStride, pidGapsStrideExp]
+  | x :: xs, prev => by
+      simp only [pidGapsStride, pidGapsStrideExp, Nat.pow_add]
+      rw [pidGapsStride_eq_pow2 xs x]
+
+/-- **Theorem 1 (`peid_affine_slice`)**: For any fixed PID table `pids`, `encodePidTable pids body`
+    is an exact affine progression in `body`: `encodePidTable pids 0 + pidTableStride pids * body`. -/
+theorem peid_affine_slice (pids : List Nat) (body : Nat) :
+    encodePidTable pids body = encodePidTable pids 0 + pidTableStride pids * body := by
+  unfold encodePidTable pidTableStride
+  rw [encodeGaps_affine pids 0 body]
+  rw [gammaEncode_affine pids.length (encodeGaps 0 pids 0 + pidGapsStride 0 pids * body)]
+  rw [gammaEncode_affine pids.length (encodeGaps 0 pids 0)]
+  rw [Nat.mul_add, Nat.mul_assoc]
+  omega
+
+/-- **Theorem 2 (`pidTableStride_pow2`)**: Every PID-table affine stride is an exact power of two:
+    `pidTableStride pids = 2 ^ pidTableStrideExp pids`. -/
+theorem pidTableStride_pow2 (pids : List Nat) :
+    pidTableStride pids = 2 ^ pidTableStrideExp pids := by
+  unfold pidTableStride pidTableStrideExp
+  rw [pidGapsStride_eq_pow2 pids 0, ← Nat.pow_add]
+
+/-- **Theorem 3 (`pidTableStride_pos`)**: Every PID-table affine stride is strictly positive. -/
+theorem pidTableStride_pos (pids : List Nat) : 0 < pidTableStride pids := by
+  rw [pidTableStride_pow2]
+  exact Nat.pow_pos (by omega)
+
+private theorem gammaEncode_add_rem (v a b : Nat) :
+    gammaEncode v (a + b) = gammaEncode v a + 2 ^ (2 * ilog2 (v + 1) + 1) * b := by
+  rw [gammaEncode_affine v (a + b), gammaEncode_affine v a, Nat.mul_add]
+  omega
+
+/-- **Theorem 4 (`pfid_affine_slice`)**: For any fixed `pfid` header `(pids, k, s, m - 1)`,
+    `encodePfidHeader pids k s m1 body` is an exact affine progression in `body` with stride
+    `pfidHeaderStride pids k s m1`. -/
+theorem pfid_affine_slice (pids : List Nat) (k s m1 body : Nat) :
+    encodePfidHeader pids k s m1 body =
+      encodePfidHeader pids k s m1 0 + pfidHeaderStride pids k s m1 * body := by
+  unfold encodePfidHeader pfidHeaderStride encodeFidHeader
+  rw [gammaEncode_affine m1 body, gammaEncode_add_rem s, gammaEncode_add_rem k]
+  rw [peid_affine_slice pids, peid_affine_slice pids (gammaEncode k (gammaEncode s (gammaEncode m1 0)))]
+  rw [Nat.mul_add, Nat.mul_assoc, Nat.mul_assoc, Nat.mul_assoc]
+  omega
+
 end Pimp.Peid

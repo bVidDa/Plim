@@ -98,9 +98,13 @@ jobs:
             Eid
             Fid
             Peid
+            Interop
             Format
+            SymNat
             Semantics
+            DagFusion
             PidCompile
+            LoopFuse
             Affine
             Audit
           )
@@ -174,7 +178,7 @@ jobs:
               sys.exit(1)
 
           print(
-              f"ALL 9 LEAN MODULES & {len(axiom_lines)} THEOREM AXIOM CHECKS PASSED "
+              f"ALL 13 LEAN MODULES & {len(axiom_lines)} THEOREM AXIOM CHECKS PASSED "
               "(zero sorryAx, zero custom axioms)."
           )
           PY

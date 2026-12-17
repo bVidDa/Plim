@@ -448,4 +448,117 @@ theorem blind_call_unguarded_sound (t : Nat) (step s : Term) :
     Steps (app (app (num t) step) s) (iter t step s) :=
   church_apply t step s
 
+/-! ## v0.6.0 Guarded Bounded Call (`for (t) while (guard > 0)`) Soundness & Counter Invariant -/
+
+/-- Pure-β guarded step wrapper `λs. (guard s) (λ_. step s) s` (zero η-conversion). -/
+def guardedStep (guard step : Term) : Term :=
+  lam (app (app (app (lift 0 guard) (var 0))
+    (lam (app (lift 0 (lift 0 step)) (var 1)))) (var 0))
+
+/-- Abstract bounded guarded iteration `for (t) while (g x > 0) { x := f x }`. -/
+def guardedIter {σ : Type} : Nat → (σ → Nat) → (σ → σ) → σ → σ
+  | 0, _, _, x => x
+  | t + 1, g, f, x =>
+      if g x = 0 then x
+      else guardedIter t g f (f x)
+
+private theorem subst1_lift0_lift0 (u t : Term) :
+    subst 1 u (lift 0 (lift 0 t)) = lift 0 t := by
+  rw [← lift_lift 0 0 (Nat.le_refl 0) t, subst_lift]
+
+private theorem guardedStep_beta_root (guard step s : Term) :
+    Beta (app (guardedStep guard step) s)
+         (app (app (app guard s) (lam (app (lift 0 step) (lift 0 s)))) s) := by
+  have heq : subst 0 s
+      (app (app (app (lift 0 guard) (var 0))
+        (lam (app (lift 0 (lift 0 step)) (var 1)))) (var 0)) =
+      app (app (app guard s) (lam (app (lift 0 step) (lift 0 s)))) s := by
+    simp only [subst, Nat.zero_add, subst_lift, subst1_lift0_lift0]
+    rfl
+  rw [← heq]
+  exact Beta.root
+
+/-- **Theorem 1a (`guardedStep_sound_zero`)**: When `guard s →* num 0`, a guarded step freezes
+    state `s` in pure-β (`guardedStep guard step s →* s`). -/
+theorem guardedStep_sound_zero (guard step s : Term)
+    (hguard : Steps (app guard s) (num 0)) :
+    Steps (app (guardedStep guard step) s) s := by
+  apply Steps.next (guardedStep_beta_root guard step s)
+  refine (hguard.context
+    (fun t => app (app t (lam (app (lift 0 step) (lift 0 s)))) s)
+    (fun h => Beta.left (Beta.left h))).trans ?_
+  exact church_apply 0 (lam (app (lift 0 step) (lift 0 s))) s
+
+/-- **Theorem 1b (`guardedStep_sound_pos`)**: When `guard s →* num (k + 1)`, a guarded step
+    advances state `s` to `step s` in pure-β (`guardedStep guard step s →* step s`). -/
+theorem guardedStep_sound_pos (guard step s : Term) (k : Nat)
+    (hguard : Steps (app guard s) (num (k + 1))) :
+    Steps (app (guardedStep guard step) s) (app step s) := by
+  apply Steps.next (guardedStep_beta_root guard step s)
+  refine (hguard.context
+    (fun t => app (app t (lam (app (lift 0 step) (lift 0 s)))) s)
+    (fun h => Beta.left (Beta.left h))).trans ?_
+  refine (church_apply (k + 1) (lam (app (lift 0 step) (lift 0 s))) s).trans ?_
+  rw [iter]
+  apply Steps.next Beta.root
+  rw [subst, subst_lift, subst_lift]
+  exact .refl
+
+private theorem guardedIter_succ_right {σ : Type} (g : σ → Nat) (f : σ → σ) :
+    ∀ (t : Nat) (x : σ),
+      guardedIter (t + 1) g f x =
+        if g (guardedIter t g f x) = 0 then guardedIter t g f x
+        else f (guardedIter t g f x)
+  | 0, x => by
+      simp only [guardedIter]
+      split <;> simp_all
+  | t + 1, x => by
+      by_cases h0 : g x = 0
+      · simp only [guardedIter, h0, ↓reduceIte]
+      · simp only [guardedIter, h0, ↓reduceIte]
+        exact guardedIter_succ_right g f t (f x)
+
+/-- **Theorem 2 (`blind_call_guarded_sound`)**: Full inductive pure-β soundness of Rule B3
+    bounded guarded calls (`(num t) (guardedStep guard step) (enc x) →* enc (guardedIter t g f x)`). -/
+theorem blind_call_guarded_sound {σ : Type} (guard step : Term) (enc : σ → Term)
+    (g : σ → Nat) (f : σ → σ)
+    (hguard : ∀ x, Steps (app guard (enc x)) (num (g x)))
+    (hstep : ∀ x, g x ≠ 0 → Steps (app step (enc x)) (enc (f x)))
+    (t : Nat) (x : σ) :
+    Steps (app (app (num t) (guardedStep guard step)) (enc x)) (enc (guardedIter t g f x)) := by
+  refine (church_apply t (guardedStep guard step) (enc x)).trans ?_
+  induction t with
+  | zero => exact .refl
+  | succ k ih =>
+    rw [iter, guardedIter_succ_right]
+    refine (ih.context (app (guardedStep guard step)) Beta.right).trans ?_
+    let cur := guardedIter k g f x
+    cases hg : g cur with
+    | zero =>
+      simp only [↓reduceIte]
+      exact guardedStep_sound_zero guard step (enc cur) (hg ▸ hguard cur)
+    | succ m =>
+      have hne : g cur ≠ 0 := by omega
+      simp only [Nat.succ_ne_zero, ↓reduceIte]
+      refine (guardedStep_sound_pos guard step (enc cur) m (hg ▸ hguard cur)).trans ?_
+      exact hstep cur hne
+
+/-- **Theorem 3 (`blind_call_guarded_counter_invariant`)**: Exact closed-form invariant for the
+    canonical guarded counter (`PID 16669` / `$counter`): closed guard `g = 0` freezes at `acc`,
+    open guard `g > 0` advances by exact logical step count `acc + t`. -/
+theorem blind_call_guarded_counter_invariant (g acc : Nat) :
+    ∀ t : Nat,
+      guardedIter t Prod.fst (fun p => (p.1, p.2 + 1)) (g, acc) =
+        (g, if g = 0 then acc else acc + t)
+  | 0 => by simp [guardedIter]
+  | t + 1 => by
+      simp only [guardedIter]
+      by_cases hg : g = 0
+      · simp [hg]
+      · simp only [hg, ↓reduceIte]
+        rw [blind_call_guarded_counter_invariant g (acc + 1) t]
+        simp only [hg, ↓reduceIte]
+        congr 1
+        omega
+
 end Pimp.PidCompile

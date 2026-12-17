@@ -609,4 +609,300 @@ theorem golden_eid_7 : decodeEidPreorder 7 = [(0, .app), (0, .nat 0), (1, .var 0
 /-- Golden vector `EID 8`: `[Nat(0, 2)]` (`2`). -/
 theorem golden_eid_8 : decodeEidPreorder 8 = [(0, .nat 2)] := by decide
 
+/-! ## v0.6.0 Unpacked `Nat` Lanes, Packed `App`/`Nat` Pairs & 6561-Period 50% Density Partition -/
+
+private theorem wrapLams_false_add_shift :
+    ∀ (s d x δ : Nat),
+      wrapLams s d false (x + δ) = wrapLams s d false x + 3 ^ s * δ
+  | 0, _, _, _ => by simp [wrapLams]
+  | s + 1, d, x, δ => by
+      simp only [wrapLams, Bool.false_eq_true, ↓reduceIte]
+      rw [wrapLams_false_add_shift s (d + 1) x δ, Nat.pow_succ]
+      have h1 : 3 * (wrapLams s (d + 1) false x + 3 ^ s * δ) + d =
+          3 * wrapLams s (d + 1) false x + d + 3 * (3 ^ s * δ) := by omega
+      have h2 : 3 * (3 ^ s * δ) = 3 ^ s * 3 * δ := by
+        rw [Nat.mul_comm (3 ^ s) 3, Nat.mul_assoc]
+      rw [h1, h2]
+
+/-- **Theorem 1 (`eid_unpacked_nat_lane`)**: For every unpacked λ-count `k < 8` and every `c : Nat`,
+    `λ^k. Nat(c)` occupies an exact affine lane of stride `3 ^ (k + 1)` at root (`d = 0, more = false`),
+    and decodes inversely to `(k, .nat c, 0)`. -/
+theorem eid_unpacked_nat_lane (k c : Nat) (hk : k < GAMMA) :
+    encodeHead k (.nat c) 0 false 0 = encodeHead k (.nat 0) 0 false 0 + 3 ^ (k + 1) * c ∧
+    decodeHead (encodeHead k (.nat 0) 0 false 0 + 3 ^ (k + 1) * c) 0 false = (k, .nat c, 0) := by
+  have hnot : ¬ (GAMMA ≤ k) := by omega
+  have hmin : min k GAMMA = k := by omega
+  have henc : encodeHead k (.nat c) 0 false 0 = encodeHead k (.nat 0) 0 false 0 + 3 ^ (k + 1) * c := by
+    unfold encodeHead encodeHeadWith encodePayload
+    simp only [decide_eq_false hnot, Bool.false_eq_true, ↓reduceIte, hmin, Nat.zero_add,
+      Nat.mul_zero, Nat.add_zero]
+    have hadd : k + 3 * c + 2 = (k + 2) + 3 * c := by omega
+    rw [hadd, wrapLams_false_add_shift k 0 (k + 2) (3 * c), Nat.pow_succ, Nat.mul_assoc]
+  refine ⟨henc, ?_⟩
+  rw [← henc]
+  exact decodeHead_encodeHead k (.nat c) 0 false 0 (fun _ => rfl)
+
+/-- **Theorem 2 (`eid_packed_app_nat_pair`)**: For every packed λ-count `k ≥ 8` and every `c : Nat`,
+    packed `λ^k. App` (with remainder `c`) and packed `λ^k. Nat(c)` form an exact adjacent pair
+    separated by `6561 * 2 ^ (2 * ilog2 (k - 7) + 1)`. -/
+theorem eid_packed_app_nat_pair (k c : Nat) (hk : GAMMA ≤ k) :
+    encodeHead k (.nat c) 0 false 0 =
+      encodeHead k .app 0 false c + 6561 * 2 ^ (2 * ilog2 (k - GAMMA + 1) + 1) := by
+  have hmin : min k GAMMA = GAMMA := Nat.min_eq_right hk
+  unfold encodeHead encodeHeadWith encodePayload
+  simp only [decide_eq_true hk, ↓reduceIte, Bool.false_eq_true, hmin, Nat.zero_add]
+  rw [gammaEncode_affine (k - GAMMA) (k + 2 * c + 1),
+      gammaEncode_affine (k - GAMMA) (k + 2 * c)]
+  have hstep : 2 ^ (2 * ilog2 (k - GAMMA + 1) + 1) * (k + 2 * c + 1) =
+      2 ^ (2 * ilog2 (k - GAMMA + 1) + 1) * (k + 2 * c) +
+      2 ^ (2 * ilog2 (k - GAMMA + 1) + 1) := by
+    rw [Nat.mul_add, Nat.mul_one]
+  rw [hstep, ← Nat.add_assoc, wrapLams_false_add_shift]
+  have h38 : 3 ^ GAMMA = 6561 := by decide
+  rw [h38]
+
+/-- Root-header period classification for `decodeHeadAux s 0 n d false`:
+    `0` = unpacked `.nat`, `1` = unpacked `.app`, `2` = packed (`k ≥ s`), `3` = unpacked `.var`. -/
+def headClassAux (s d n : Nat) : Nat :=
+  let (k, kind, _) := decodeHeadAux s 0 n d false
+  if s ≤ k then 2
+  else
+    match kind with
+    | .nat _ => 0
+    | .app   => 1
+    | .var _ => 3
+
+/-- Root-header period classification for `decodeHead n 0 false` (`s = GAMMA = 8, d = 0`). -/
+def headClass (n : Nat) : Nat :=
+  headClassAux GAMMA 0 n
+
+private theorem headClassAux_step (s d B r : Nat) :
+    headClassAux (s + 1) d (wrapLams (s + 1) d false B + r) =
+      if r % 3 = 2 then 0
+      else if r % 3 = 1 then 1
+      else headClassAux s (d + 1) (wrapLams s (d + 1) false B + r / 3) := by
+  unfold headClassAux
+  simp only [wrapLams, Bool.false_eq_true, ↓reduceIte]
+  let n := 3 * wrapLams s (d + 1) false B + d + r
+  have hnotlt : ¬ (n < d) := by omega
+  have hsub : n - d = 3 * wrapLams s (d + 1) false B + r := by omega
+  have hmod : (n - d) % 3 = r % 3 := by
+    rw [hsub, Nat.mul_add_mod]
+  have hdiv : (n - d) / 3 = wrapLams s (d + 1) false B + r / 3 := by
+    rw [hsub, Nat.mul_add_div (by omega)]
+  change (let (k, kind, _) := decodeHeadAux (s + 1) 0 n d false;
+    if s + 1 ≤ k then 2 else match kind with | .nat _ => 0 | .app => 1 | .var _ => 3) = _
+  rw [decodeHeadAux]
+  simp only [Bool.false_eq_true, ↓reduceIte, eq_false hnotlt, hmod, hdiv]
+  by_cases hr0 : r % 3 = 0
+  · simp only [hr0, ↓reduceIte]
+    have hne2 : ¬ (0 = 2) := by omega
+    have hne1 : ¬ (0 = 1) := by omega
+    simp only [hne2, hne1, ↓reduceIte]
+    have hshift := decodeHeadAux_shift s 1 0 (wrapLams s (d + 1) false B + r / 3) (d + 1) false
+    simp only [Nat.add_zero] at hshift
+    rw [hshift]
+    cases decodeHeadAux s 0 (wrapLams s (d + 1) false B + r / 3) (d + 1) false with
+    | mk k rest =>
+      cases rest with
+      | mk kind acc =>
+        dsimp only
+        by_cases hk : s ≤ k
+        · have hk' : s + 1 ≤ 1 + k := by omega
+          simp [hk, hk']
+        · have hk' : ¬ (s + 1 ≤ 1 + k) := by omega
+          simp [hk, hk']
+  · by_cases hr1 : r % 3 = 1
+    · have hns : ¬ (s + 1 ≤ 0) := by omega
+      simp [hr1, hns]
+    · have hr2 : r % 3 = 2 := by omega
+      have hns : ¬ (s + 1 ≤ 0) := by omega
+      simp [hr2, hns]
+
+private theorem count_range_mul3 (f : Nat → Bool) (m : Nat) :
+    ((List.range (3 * m)).filter f).length =
+      ((List.range m).filter (fun q => f (3 * q))).length +
+      ((List.range m).filter (fun q => f (3 * q + 1))).length +
+      ((List.range m).filter (fun q => f (3 * q + 2))).length := by
+  induction m with
+  | zero => simp
+  | succ m ih =>
+    have hstep : 3 * (m + 1) = (3 * m + 2) + 1 := by omega
+    have hstep2 : 3 * m + 2 = (3 * m + 1) + 1 := by omega
+    rw [hstep, List.range_succ, hstep2, List.range_succ, List.range_succ]
+    simp only [List.filter_append, List.length_append, List.filter_cons, List.filter_nil, ih]
+    rw [List.range_succ]
+    simp only [List.filter_append, List.length_append, List.filter_cons, List.filter_nil]
+    cases f (3 * m) <;> cases f (3 * m + 1) <;> cases f (3 * m + 2) <;> simp <;> omega
+
+private theorem filter_const_true {α : Type} (l : List α) (f : α → Bool)
+    (h : ∀ x, x ∈ l → f x = true) : (l.filter f).length = l.length := by
+  induction l with
+  | nil => simp
+  | cons a as ih =>
+    simp only [List.filter_cons, h a (by simp), ↓reduceIte, List.length_cons]
+    rw [ih (fun x hx => h x (by simp [hx]))]
+
+private theorem filter_const_false {α : Type} (l : List α) (f : α → Bool)
+    (h : ∀ x, x ∈ l → f x = false) : (l.filter f).length = 0 := by
+  induction l with
+  | nil => simp
+  | cons a as ih =>
+    simp only [List.filter_cons, h a (by simp)]
+    exact ih (fun x hx => h x (by simp [hx]))
+
+private theorem period_partition_aux :
+    ∀ (s d B : Nat),
+      ((List.range (3 ^ s)).filter (fun r => headClassAux s d (wrapLams s d false B + r) == 0)).length =
+        (3 ^ s - 1) / 2 ∧
+      ((List.range (3 ^ s)).filter (fun r => headClassAux s d (wrapLams s d false B + r) == 1)).length =
+        (3 ^ s - 1) / 2 ∧
+      ((List.range (3 ^ s)).filter (fun r => headClassAux s d (wrapLams s d false B + r) == 2)).length =
+        1
+  | 0, d, B => by
+      simp only [Nat.pow_zero, List.range_one, List.filter_cons, List.filter_nil, wrapLams,
+        headClassAux, decodeHeadAux, Nat.zero_add, Nat.zero_le, ↓reduceIte]
+      decide
+  | s + 1, d, B => by
+      have ih := period_partition_aux s (d + 1) B
+      have hpow : 3 ^ (s + 1) = 3 * 3 ^ s := by rw [Nat.pow_succ, Nat.mul_comm]
+      have hpow_pos : 1 ≤ 3 ^ s := Nat.pow_pos (by omega)
+      have hodd : 3 ^ s % 2 = 1 := by
+        clear ih hpow hpow_pos
+        induction s with
+        | zero => simp
+        | succ k ihk => rw [Nat.pow_succ]; omega
+      rw [hpow]
+      refine ⟨?_, ?_, ?_⟩
+      · rw [count_range_mul3]
+        have h0 : ((List.range (3 ^ s)).filter
+            (fun q => headClassAux (s + 1) d (wrapLams (s + 1) d false B + 3 * q) == 0)).length =
+            (3 ^ s - 1) / 2 := by
+          rw [← ih.1]
+          congr 1
+          apply List.filter_congr
+          intro q _
+          rw [headClassAux_step]
+          have hm : (3 * q) % 3 = 0 := by omega
+          have hd : (3 * q) / 3 = q := by omega
+          simp [hm, hd]
+        have h1 : ((List.range (3 ^ s)).filter
+            (fun q => headClassAux (s + 1) d (wrapLams (s + 1) d false B + (3 * q + 1)) == 0)).length =
+            0 := by
+          apply filter_const_false
+          intro q _
+          rw [headClassAux_step]
+          have hm : (3 * q + 1) % 3 = 1 := by omega
+          simp [hm]
+        have h2 : ((List.range (3 ^ s)).filter
+            (fun q => headClassAux (s + 1) d (wrapLams (s + 1) d false B + (3 * q + 2)) == 0)).length =
+            3 ^ s := by
+          have := filter_const_true (List.range (3 ^ s))
+            (fun q => headClassAux (s + 1) d (wrapLams (s + 1) d false B + (3 * q + 2)) == 0)
+            (by
+              intro q _
+              rw [headClassAux_step]
+              have hm : (3 * q + 2) % 3 = 2 := by omega
+              simp [hm])
+          simpa only [List.length_range] using this
+        rw [h0, h1, h2]
+        omega
+      · rw [count_range_mul3]
+        have h0 : ((List.range (3 ^ s)).filter
+            (fun q => headClassAux (s + 1) d (wrapLams (s + 1) d false B + 3 * q) == 1)).length =
+            (3 ^ s - 1) / 2 := by
+          rw [← ih.2.1]
+          congr 1
+          apply List.filter_congr
+          intro q _
+          rw [headClassAux_step]
+          have hm : (3 * q) % 3 = 0 := by omega
+          have hd : (3 * q) / 3 = q := by omega
+          simp [hm, hd]
+        have h1 : ((List.range (3 ^ s)).filter
+            (fun q => headClassAux (s + 1) d (wrapLams (s + 1) d false B + (3 * q + 1)) == 1)).length =
+            3 ^ s := by
+          have := filter_const_true (List.range (3 ^ s))
+            (fun q => headClassAux (s + 1) d (wrapLams (s + 1) d false B + (3 * q + 1)) == 1)
+            (by
+              intro q _
+              rw [headClassAux_step]
+              have hm : (3 * q + 1) % 3 = 1 := by omega
+              simp [hm])
+          simpa only [List.length_range] using this
+        have h2 : ((List.range (3 ^ s)).filter
+            (fun q => headClassAux (s + 1) d (wrapLams (s + 1) d false B + (3 * q + 2)) == 1)).length =
+            0 := by
+          apply filter_const_false
+          intro q _
+          rw [headClassAux_step]
+          have hm : (3 * q + 2) % 3 = 2 := by omega
+          simp [hm]
+        rw [h0, h1, h2]
+        omega
+      · rw [count_range_mul3]
+        have h0 : ((List.range (3 ^ s)).filter
+            (fun q => headClassAux (s + 1) d (wrapLams (s + 1) d false B + 3 * q) == 2)).length =
+            1 := by
+          refine Eq.trans ?_ ih.2.2
+          congr 1
+          apply List.filter_congr
+          intro q _
+          rw [headClassAux_step]
+          have hm : (3 * q) % 3 = 0 := by omega
+          have hd : (3 * q) / 3 = q := by omega
+          simp [hm, hd]
+        have h1 : ((List.range (3 ^ s)).filter
+            (fun q => headClassAux (s + 1) d (wrapLams (s + 1) d false B + (3 * q + 1)) == 2)).length =
+            0 := by
+          apply filter_const_false
+          intro q _
+          rw [headClassAux_step]
+          have hm : (3 * q + 1) % 3 = 1 := by omega
+          simp [hm]
+        have h2 : ((List.range (3 ^ s)).filter
+            (fun q => headClassAux (s + 1) d (wrapLams (s + 1) d false B + (3 * q + 2)) == 2)).length =
+            0 := by
+          apply filter_const_false
+          intro q _
+          rw [headClassAux_step]
+          have hm : (3 * q + 2) % 3 = 2 := by omega
+          simp [hm]
+        rw [h0, h1, h2]
+
+private theorem wrapLams_8_0_false (B : Nat) :
+    wrapLams GAMMA 0 false B = 21324 + 6561 * B := by
+  have h := wrapLams_false_add_shift GAMMA 0 0 B
+  simp only [Nat.zero_add] at h
+  have h0 : wrapLams GAMMA 0 false 0 = 21324 := by decide
+  have h38 : 3 ^ GAMMA = 6561 := by decide
+  rw [h, h0, h38]
+
+/-- **Theorem 3 (`eid_period_partition_6561`)**: Exact period-`6561` (`3^8`) root partition for
+    EVERY block `B : Nat` (`[21324 + 6561 * B, 21324 + 6561 * (B + 1))`):
+    exactly `3280` unpacked `Nat` headers, `3280` unpacked `App` headers, and `1` packed header
+    (`k ≥ 8`), with zero `Var` headers. -/
+theorem eid_period_partition_6561 (B : Nat) :
+    ((List.range 6561).filter (fun r => headClass (21324 + 6561 * B + r) == 0)).length = 3280 ∧
+    ((List.range 6561).filter (fun r => headClass (21324 + 6561 * B + r) == 1)).length = 3280 ∧
+    ((List.range 6561).filter (fun r => headClass (21324 + 6561 * B + r) == 2)).length = 1 := by
+  have h := period_partition_aux GAMMA 0 B
+  have h38 : 3 ^ GAMMA = 6561 := by decide
+  have hw : wrapLams GAMMA 0 false B = 21324 + 6561 * B := wrapLams_8_0_false B
+  rw [h38, hw] at h
+  exact h
+
+/-- **Theorem 4 (`eid_single_node_nat_density_50pct`)**: Exact `2 * 3280 + 1 = 6561` balance of
+    single-node unpacked `Nat` vs `App` headers in every 6561-wide EID period (with the 1 residual
+    packed slot splitting 50/50 by `eid_packed_app_nat_pair`). -/
+theorem eid_single_node_nat_density_50pct (B : Nat) :
+    let natCount := ((List.range 6561).filter (fun r => headClass (21324 + 6561 * B + r) == 0)).length
+    let appCount := ((List.range 6561).filter (fun r => headClass (21324 + 6561 * B + r) == 1)).length
+    let packedCount := ((List.range 6561).filter (fun r => headClass (21324 + 6561 * B + r) == 2)).length
+    natCount = 3280 ∧ appCount = 3280 ∧ packedCount = 1 ∧
+      2 * natCount + packedCount = 6561 ∧ natCount + appCount + packedCount = 6561 := by
+  have ⟨hn, ha, hp⟩ := eid_period_partition_6561 B
+  dsimp only
+  omega
+
 end Pimp.Eid
